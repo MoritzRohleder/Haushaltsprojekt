@@ -6,13 +6,26 @@
   <%- include('../partials/csrf') %><%- include('../partials/back') %>
   <div class="grid">
     <label>Beschreibung <input name="description" required maxlength="120" value="<%= values.description || '' %>"></label>
+    <% if (rec.type === 'expense') { %>
+      <div>
+        <span class="field-label">Betrag je Termin</span>
+        <output class="amount-output" data-amount-output>–</output>
+      </div>
+    <% } else { %>
     <label>Betrag in € <input name="amount" inputmode="decimal" required value="<%= values.amount || '' %>"></label>
+    <% } %>
   </div>
   <label>Notiz <textarea name="note" rows="2" maxlength="500"><%= values.note || '' %></textarea></label>
   <label>Startdatum
     <input type="date" name="start_date" required value="<%= values.start_date || '' %>" aria-describedby="start-hint">
     <small id="start-hint">Wird das Startdatum geändert, werden die bisherigen Termine <strong>rückwirkend</strong> korrigiert: Termine vor dem neuen Start werden gelöscht, fehlende nachgebucht. Einzeln geänderte Buchungen bleiben erhalten. Den Tag im Monat bestimmt weiterhin „Am Tag“.</small>
   </label>
+  <% if (rec.type === 'expense') { %>
+    <label data-merchant-field>Geschäft <span class="muted" data-merchant-hint>(optional)</span>
+      <input name="merchant" maxlength="80" value="<%= values.merchant || '' %>">
+    </label>
+    <%- include('../partials/positions', { values, categories, articleMemory }) %>
+  <% } %>
   <%- include('../partials/interval') %>
   <div class="actions">
     <button type="submit">Speichern</button>

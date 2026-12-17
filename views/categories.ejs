@@ -1,58 +1,105 @@
 <%- include('partials/head') %>
 <h1>Kategorien</h1>
 <%- include('partials/errors') %>
+<%
+  const hidden = new Set(hiddenCategoryIds);
+  // Ausgeblendet bzw. archiviert wirkt auch auf alle Unterkategorien
+  const byId = new Map(all.map((c) => [c.id, c]));
+  const inherited = (c, test) => { for (let p = c; p; p = byId.get(p.parent_id)) { if (test(p)) return true; } return false; };
+  const depthClass = (c) => `depth-${Math.min(c.depth, 8)}`;
+%>
 
 <article>
-  <header><strong>Eigene Kategorie anlegen</strong></header>
+  <header><strong>Kategorie anlegen</strong></header>
   <form method="post" action="/kategorien">
     <%- include('partials/csrf') %>
     <div class="grid">
-      <input name="name" required maxlength="60" placeholder="Name" value="<%= values.name || '' %>" aria-label="Name">
-      <select name="kind" aria-label="Art">
-        <% Object.entries(kinds).forEach(([key, label]) => { %>
-          <option value="<%= key %>" <%= values.kind === key ? 'selected' : '' %>><%= label %></option>
-        <% }) %>
-      </select>
-      <button type="submit">Anlegen</button>
+      <label>Name <input name="name" required maxlength="60" value="<%= values.name || '' %>"></label>
+      <label>Unter
+        <select name="parent_id">
+          <option value="">– keine (Hauptkategorie) –</option>
+          <% parents.forEach((c) => { %><option value="<%= c.id %>" <%= values.parent_id === c.id ? 'selected' : '' %>><%= kinds[c.kind] %>: <%= c.label %></option><% }) %>
+        </select>
+      </label>
+      <label>Art (nur bei Hauptkategorien)
+        <select name="kind">
+          <% Object.entries(kinds).forEach(([key, label]) => { %>
+            <option value="<%= key %>" <%= values.kind === key ? 'selected' : '' %>><%= label %></option>
+          <% }) %>
+        </select>
+      </label>
     </div>
     <label>
       <input type="checkbox" name="shopping" value="1" <%= values.shopping ? 'checked' : '' %>>
-      Einkauf – bei Ausgaben dieser Kategorie muss das Geschäft angegeben werden
+      Einkauf – bei Ausgaben dieser Kategorie muss das Geschäft angegeben werden (gilt auch für Unterkategorien)
     </label>
+    <button type="submit">Anlegen</button>
   </form>
 </article>
 
-<h2>Eigene Kategorien</h2>
-<p class="muted"><small>Eigene Kategorien sehen und verwenden auch alle, mit denen du ein Konto gemeinsam hast. Ändern kannst nur du.</small></p>
-<% if (!own.length) { %>
-  <p class="muted">Noch keine eigenen Kategorien.</p>
-<% } else { %>
+<p class="muted"><small>
+  <strong>Standard-Kategorien</strong> gibt es für alle; du kannst sie für dich ausblenden.
+  <strong>Eigene Kategorien</strong> sehen und verwenden auch alle, mit denen du ein Konto teilst – ändern kann sie nur, wer sie angelegt hat.
+  🛒 <strong>Einkauf</strong>: Das Geschäft ist Pflicht; gilt auch für alle Unterkategorien.
+</small></p>
+
+<% Object.entries(kinds).forEach(([key, label]) => { const list = all.filter((c) => c.kind === key); %>
+<h2><%= label === 'Einnahme' ? 'Einnahmen' : 'Ausgaben' %></h2>
 <div class="table-wrap">
-<table>
-  <thead><tr><th>Name</th><th>Art</th><th>Einkauf</th><th></th></tr></thead>
+<table class="category-tree">
   <tbody>
-  <% own.forEach((c) => { %>
-    <tr>
-      <td>
-        <form method="post" action="/kategorien/<%= c.id %>/umbenennen" class="actions">
-          <%- include('partials/csrf') %>
-          <input name="name" required maxlength="60" value="<%= c.name %>" aria-label="Name" class="compact">
-          <button type="submit" class="secondary outline">Umbenennen</button>
-        </form>
+  <% list.forEach((c) => {
+       const own = c.owner_id === userId;
+       const isHidden = inherited(c, (p) => hidden.has(p.id));
+       const isArchived = inherited(c, (p) => p.archived); %>
+    <tr class="<%= c.depth === 0 ? 'top' : '' %><%= isHidden || isArchived ? ' inactive' : '' %>">
+      <td class="<%= depthClass(c) %>">
+        <%= c.name %>
+        <% if (c.shopping && c.kind === 'expense') { %><span title="Einkauf: Geschäft ist Pflicht"> 🛒</span><% } %>
+        <% if (own) { %> <span class="badge muted">eigene</span><% } %>
+        <% if (c.shared_by) { %> <span class="badge muted">👤 <%= c.shared_by %></span><% } %>
+        <% if (hidden.has(c.id)) { %> <span class="badge muted">ausgeblendet</span><% } %>
+        <% if (c.archived) { %> <span class="badge muted">archiviert</span><% } %>
       </td>
-      <td><%= kinds[c.kind] %><% if (c.archived) { %> <span class="badge muted">archiviert</span><% } %></td>
-      <td><%- include('partials/shopping-toggle', { c }) %></td>
-      <td>
-        <div class="actions">
-          <form method="post" action="/kategorien/<%= c.id %>/archivieren">
+      <td class="amount">
+        <div class="actions actions-end">
+        <% if (c.owner_id === null || own) { %><%- include('partials/shopping-toggle', { c }) %><% } %>
+        <% if (c.owner_id === null) { %>
+          <form method="post" action="/kategorien/<%= c.id %>/ausblenden" class="inline-form">
             <%- include('partials/csrf') %>
-            <input type="hidden" name="archived" value="<%= c.archived ? 'false' : 'true' %>">
-            <button type="submit" class="secondary outline"><%= c.archived ? 'Wiederherstellen' : 'Archivieren' %></button>
+            <input type="hidden" name="hidden" value="<%= hidden.has(c.id) ? 'false' : 'true' %>">
+            <button type="submit" class="secondary outline small"><%= hidden.has(c.id) ? 'Einblenden' : 'Ausblenden' %></button>
           </form>
-          <form method="post" action="/kategorien/<%= c.id %>/loeschen" data-confirm="Kategorie löschen?">
-            <%- include('partials/csrf') %>
-            <button type="submit" class="secondary outline">Löschen</button>
-          </form>
+        <% } %>
+        <% if (own) { %>
+          <details class="dropdown inline-edit">
+            <summary class="small">Bearbeiten</summary>
+            <form method="post" action="/kategorien/<%= c.id %>/umbenennen">
+              <%- include('partials/csrf') %>
+              <label>Name <input name="name" required maxlength="60" value="<%= c.name %>"></label>
+              <label>Unter
+                <select name="parent_id">
+                  <option value="">– keine (Hauptkategorie) –</option>
+                  <% parents.filter((p) => p.kind === c.kind && !excluded[c.id].includes(p.id)).forEach((p) => { %>
+                    <option value="<%= p.id %>" <%= c.parent_id === p.id ? 'selected' : '' %>><%= p.label %></option>
+                  <% }) %>
+                </select>
+              </label>
+              <button type="submit" class="small">Speichern</button>
+            </form>
+            <div class="actions">
+              <form method="post" action="/kategorien/<%= c.id %>/archivieren">
+                <%- include('partials/csrf') %>
+                <input type="hidden" name="archived" value="<%= c.archived ? 'false' : 'true' %>">
+                <button type="submit" class="secondary outline small"><%= c.archived ? 'Wiederherstellen' : 'Archivieren' %></button>
+              </form>
+              <form method="post" action="/kategorien/<%= c.id %>/loeschen" data-confirm="Kategorie löschen?">
+                <%- include('partials/csrf') %>
+                <button type="submit" class="secondary outline small">Löschen</button>
+              </form>
+            </div>
+          </details>
+        <% } %>
         </div>
       </td>
     </tr>
@@ -60,52 +107,5 @@
   </tbody>
 </table>
 </div>
-<% } %>
-
-<% if (shared.length) { %>
-<h2>Kategorien von Mitinhabern</h2>
-<p class="muted"><small>Angelegt von Personen, mit denen du ein Konto teilst. Du kannst sie verwenden; ändern kann sie nur, wer sie angelegt hat.</small></p>
-<div class="table-wrap">
-<table>
-  <thead><tr><th>Name</th><th>Art</th><th>Angelegt von</th></tr></thead>
-  <tbody>
-  <% shared.forEach((c) => { %>
-    <tr>
-      <td><%= c.name %><% if (c.merchant_required) { %> 🛒<% } %></td>
-      <td><%= kinds[c.kind] %><% if (c.archived) { %> <span class="badge muted">archiviert</span><% } %></td>
-      <td>👤 <%= c.shared_by %></td>
-    </tr>
-  <% }) %>
-  </tbody>
-</table>
-</div>
-<% } %>
-
-<h2>Standard-Kategorien</h2>
-<p class="muted">Für alle Nutzer. Sie werden in <code>data/categories.json</code> gepflegt (bei gestopptem Server). Kategorien, die du nicht brauchst, kannst du für dich ausblenden.</p>
-<p class="muted">🛒 <strong>Einkauf</strong>: Bei Ausgaben dieser Kategorie muss das Geschäft angegeben werden (z. B. Edeka, C&amp;A). Die Einstellung gilt bei Standard-Kategorien für alle Nutzer.</p>
-<div>
-  <% Object.entries(kinds).forEach(([key, label]) => { %>
-    <article>
-      <header><strong><%= label %>n</strong></header>
-      <table class="compact-table">
-        <tbody>
-        <% standard.filter((c) => c.kind === key).forEach((c) => { const isHidden = hiddenCategoryIds.includes(c.id); %>
-          <tr>
-            <td class="<%= isHidden ? 'muted' : '' %>"><%= c.name %><% if (isHidden) { %> <span class="badge muted">ausgeblendet</span><% } %></td>
-            <td class="amount">
-              <%- include('partials/shopping-toggle', { c }) %>
-              <form method="post" action="/kategorien/<%= c.id %>/ausblenden" class="inline-form">
-                <%- include('partials/csrf') %>
-                <input type="hidden" name="hidden" value="<%= isHidden ? 'false' : 'true' %>">
-                <button type="submit" class="secondary outline small"><%= isHidden ? 'Einblenden' : 'Ausblenden' %></button>
-              </form>
-            </td>
-          </tr>
-        <% }) %>
-        </tbody>
-      </table>
-    </article>
-  <% }) %>
-</div>
+<% }) %>
 <%- include('partials/foot') %>

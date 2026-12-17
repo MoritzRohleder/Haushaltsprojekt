@@ -21,7 +21,7 @@ async function seed(storage) {
     for (const [kind, names] of Object.entries(DEFAULT_CATEGORIES)) {
       for (const name of names) {
         await storage.insert('categories', {
-          name, kind, owner_id: null, archived: false,
+          name, kind, parent_id: null, owner_id: null, archived: false,
           merchant_required: kind === 'expense' && DEFAULT_SHOPPING.includes(name),
         });
       }

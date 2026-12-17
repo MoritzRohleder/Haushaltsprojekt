@@ -5,12 +5,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const session = require('express-session');
-const { setup, user, account } = require('./helpers');
+const { setup, user, account, expenseCategory } = require('./helpers');
 const tx = require('../src/services/transactions');
 const recurring = require('../src/services/recurring');
 const categories = require('../src/services/categories');
 const { loadContext, monthlySummary } = require('../src/services/overview');
 const { articleStats } = require('../src/services/articles');
+const { articleSuggestions } = require('../src/services/articleMemory');
 const { migrate } = require('../src/storage/migrations');
 const { createStorage } = require('../src/storage');
 const { ValidationError } = require('../src/utils/errors');
@@ -28,7 +29,7 @@ async function shop(t) {
   const cats = await env.repos.categories.findAll({ kind: 'expense' });
   const food = cats.find((c) => c.name === 'Lebensmittel');
   const rent = cats.find((c) => c.name === 'Wohnen');
-  const base = { type: 'expense', date: '2026-10-02', amount: '23,47', description: 'Wocheneinkauf', account_id: giro.id };
+  const base = { type: 'expense', category_id: await expenseCategory(env.repos), date: '2026-10-02', amount: '23,47', description: 'Wocheneinkauf', account_id: giro.id };
   return { ...env, a, b, giro, food, rent, base };
 }
 
@@ -49,8 +50,15 @@ test('Geschäft ist Pflicht nur bei Einkaufs-Kategorien', async (t) => {
   // Automatisch erzeugte (regelmäßige) Buchungen scheitern nicht am fehlenden Geschäft
   await tx.createBooking(s.repos, { userId: s.a.id, system: true }, { ...s.base, category_id: s.food.id });
   // Einnahmen haben kein Geschäft
-  const income = await tx.createBooking(s.repos, actor, { ...s.base, type: 'income', merchant: 'X' });
+  const salary = (await s.repos.categories.findAll({ kind: 'income' }))[0];
+  const income = await tx.createBooking(s.repos, actor, { ...s.base, type: 'income', category_id: salary.id, merchant: 'X' });
   assert.equal(income.merchant, undefined);
+  // „Einkauf“ gilt auch für Unterkategorien – und für eine Ausgabe, sobald eine Position eine solche Kategorie hat
+  const veg = await categories.createCategory(s.repos, s.a.id, { name: 'Gemüse', parent_id: s.food.id });
+  assert.equal(veg.kind, 'expense');
+  const mixed = { ...s.base, item_name: ['Lampe', 'Tomaten'], item_qty: ['1', '1'], item_price: ['20', '2'], item_category: [s.rent.id, veg.id] };
+  await assert.rejects(tx.createBooking(s.repos, actor, mixed), /„Gemüse“ ist es Pflicht/);
+  await tx.createBooking(s.repos, actor, { ...mixed, merchant: 'Markt' });
 });
 
 test('Einkaufs-Einstellung umschalten (eigene und Standard-Kategorien)', async (t) => {
@@ -64,20 +72,49 @@ test('Einkaufs-Einstellung umschalten (eigene und Standard-Kategorien)', async (
   await assert.rejects(categories.setMerchantRequired(s.repos, s.a.id, income.id, true), ValidationError);
 });
 
-test('Artikel werden gespeichert; Betrag bleibt wie eingegeben', async (t) => {
+test('Positionen mit Kategorie: Betrag ist die Summe, Kategorie ist Pflicht', async (t) => {
   const s = await shop(t);
-  const row = await tx.createBooking(s.repos, { userId: s.a.id }, {
-    ...s.base, merchant: 'Edeka',
+  const actor = { userId: s.a.id };
+  const row = await tx.createBooking(s.repos, actor, {
+    ...s.base, amount: '999', merchant: 'Edeka', // Betrag aus dem Formular wird bei Positionen ignoriert
     item_name: ['Milch', 'Butter', 'Pfand', ''], item_qty: ['2', '1', '1', '1'], item_price: ['1,19', '2,49', '-0,25', ''],
+    item_category: [s.food.id, s.food.id, s.food.id, ''],
   });
-  assert.equal(row.amount_cents, -2347);
-  assert.deepEqual(row.items.map((i) => [i.name, i.quantity, i.unit_price_cents, i.total_cents]),
-    [['Milch', 2, 119, 238], ['Butter', 1, 249, 249], ['Pfand', 1, -25, -25]]);
-  await assert.rejects(tx.createBooking(s.repos, { userId: s.a.id }, { ...s.base, item_name: ['Käse'], item_qty: ['x'], item_price: ['1'] }), /Menge/);
-  for (const qty of ['0,5', '1.5', '0', '-1']) {
-    await assert.rejects(tx.createBooking(s.repos, { userId: s.a.id }, { ...s.base, item_name: ['Käse'], item_qty: [qty], item_price: ['1'] }), /ganze Zahl/);
-  }
-  await assert.rejects(tx.createBooking(s.repos, { userId: s.a.id }, { ...s.base, item_name: [''], item_qty: ['1'], item_price: ['1'] }), /Name fehlt/);
+  assert.equal(row.amount_cents, -462);
+  assert.equal(row.category_id, null); // die Ausgabe selbst hat keine Kategorie mehr
+  assert.deepEqual(row.items.map((i) => [i.name, i.quantity, i.unit_price_cents, i.total_cents, i.category_id === s.food.id]),
+    [['Milch', 2, 119, 238, true], ['Butter', 1, 249, 249, true], ['Pfand', 1, -25, -25, true]]);
+
+  const one = (extra) => ({ ...s.base, item_name: ['Käse'], item_qty: ['1'], item_price: ['1'], item_category: [s.food.id], merchant: 'X', ...extra });
+  await assert.rejects(tx.createBooking(s.repos, actor, one({ item_qty: ['x'] })), /Menge/);
+  for (const qty of ['0,5', '1.5', '0', '-1']) await assert.rejects(tx.createBooking(s.repos, actor, one({ item_qty: [qty] })), /ganze Zahl/);
+  await assert.rejects(tx.createBooking(s.repos, actor, one({ item_category: [''] })), /Bitte eine Kategorie wählen/);
+  const income = (await s.repos.categories.findAll({ kind: 'income' }))[0];
+  await assert.rejects(tx.createBooking(s.repos, actor, one({ item_category: [income.id] })), /Kategorie ist ungültig/);
+  await assert.rejects(tx.createBooking(s.repos, actor, one({ item_price: ['-1'] })), /größer als 0/);
+  // Eine einzelne Position ohne Namen heißt wie die Beschreibung; bei mehreren braucht jede einen Namen
+  const single = await tx.createBooking(s.repos, actor, one({ item_name: [''] }));
+  assert.equal(single.items[0].name, 'Wocheneinkauf');
+  await assert.rejects(tx.createBooking(s.repos, actor, one({ item_name: ['', 'Brot'], item_qty: ['1', '1'], item_price: ['1', '2'], item_category: [s.food.id, s.food.id] })), /jede einen Namen/);
+  // Ohne Positionen und ohne Betrag geht es nicht
+  const { amount, ...noAmount } = s.base;
+  await assert.rejects(tx.createBooking(s.repos, actor, noAmount), /mindestens eine Position/);
+});
+
+test('Gedächtnis: zuletzt verwendete Kategorie eines Artikels wird übernommen', async (t) => {
+  const s = await shop(t);
+  const actor = { userId: s.a.id };
+  const drugstore = await categories.createCategory(s.repos, s.a.id, { name: 'Drogerie', kind: 'expense' });
+  await tx.createBooking(s.repos, actor, { ...s.base, date: '2026-10-01', item_name: ['Klopapier'], item_qty: ['1'], item_price: ['3'], item_category: [s.rent.id] });
+  await tx.createBooking(s.repos, actor, { ...s.base, date: '2026-10-02', item_name: ['Klopapier'], item_qty: ['1'], item_price: ['3'], item_category: [drugstore.id] });
+  // Ohne Kategorie: wird aus dem Gedächtnis gefüllt (Groß-/Kleinschreibung egal)
+  const row = await tx.createBooking(s.repos, actor, { ...s.base, date: '2026-10-03', item_name: ['  KLOPAPIER '], item_qty: ['1'], item_price: ['3'], item_category: [''] });
+  assert.equal(row.items[0].category_id, drugstore.id);
+  const memory = await articleSuggestions(s.repos, s.a.id, new Set([drugstore.id, s.rent.id]));
+  assert.equal(memory.suggest('klopapier'), drugstore.id);
+  assert.deepEqual(memory.names, ['KLOPAPIER']); // zuletzt verwendete Schreibweise
+  // Unbekannter Artikel ohne Kategorie bleibt ein Fehler
+  await assert.rejects(tx.createBooking(s.repos, actor, { ...s.base, item_name: ['Neu'], item_qty: ['1'], item_price: ['1'], item_category: [''] }), /Kategorie wählen/);
 });
 
 test('Kassenzettel: speichern, ersetzen, entfernen, mit Buchung löschen', async (t) => {
@@ -108,16 +145,27 @@ test('Kassenzettel: speichern, ersetzen, entfernen, mit Buchung löschen', async
   assert.deepEqual(files(), []);
 });
 
-test('Regelmäßige Buchung: Geschäft wird übernommen, Artikel/Beleg nicht erlaubt', async (t) => {
+test('Regelmäßige Ausgabe: Positionen und Geschäft werden übernommen, Beleg nicht erlaubt', async (t) => {
   const s = await shop(t);
-  const form = { ...s.base, category_id: s.food.id, merchant: 'Bäckerei', recurring: '1', interval_count: '1', interval_unit: 'week' };
-  await assert.rejects(recurring.createFromForm(s.repos, s.a.id, { ...form, item_name: ['Brot'], item_qty: ['1'], item_price: ['3'] }), /Artikel und Kassenzettel/);
-  await assert.rejects(recurring.createFromForm(s.repos, s.a.id, { ...form, receiptUpload: upload() }), /Artikel und Kassenzettel/);
+  const form = {
+    ...s.base, merchant: 'Bäckerei', recurring: '1', interval_count: '1', interval_unit: 'week',
+    item_name: ['Brot', 'Brötchen'], item_qty: ['1', '6'], item_price: ['3', '0,50'], item_category: [s.food.id, s.food.id],
+  };
+  await assert.rejects(recurring.createFromForm(s.repos, s.a.id, { ...form, receiptUpload: upload() }), /Kassenzettel/);
   const { recurring: rec } = await recurring.createFromForm(s.repos, s.a.id, form, '2026-10-16');
   assert.equal(rec.merchant, 'Bäckerei');
+  assert.equal(rec.amount_cents, 600);
+  assert.deepEqual(rec.items.map((i) => [i.name, i.total_cents]), [['Brot', 300], ['Brötchen', 300]]);
   const rows = await s.repos.transactions.findAll({ recurring_id: rec.id });
   assert.equal(rows.length, 3);
-  assert.ok(rows.every((r) => r.merchant === 'Bäckerei'));
+  assert.ok(rows.every((r) => r.merchant === 'Bäckerei' && r.amount_cents === -600 && r.items.length === 2 && r.items[0].category_id === s.food.id));
+  // Vorlage bearbeiten: Positionen ändern
+  const saved = await recurring.updateRecurring(s.repos, s.a.id, rec.id, {
+    description: 'Bäcker', merchant: 'Bäckerei', interval_count: '1', interval_unit: 'week',
+    item_name: ['Brot'], item_qty: ['1'], item_price: ['4'], item_category: [s.food.id],
+  });
+  assert.equal(saved.amount_cents, 400);
+  assert.equal(saved.items.length, 1);
 });
 
 test('Migration ergänzt merchant_required bei bestehenden Kategorien', async (t) => {
@@ -139,6 +187,7 @@ test('Auswertungen: Ausgaben nach Geschäft und Artikel', async (t) => {
   const buy = (date, merchant, amount, items) => tx.createBooking(s.repos, actor, {
     ...s.base, date, merchant, amount,
     item_name: items.map((i) => i[0]), item_qty: items.map((i) => i[1]), item_price: items.map((i) => i[2]),
+    item_category: items.map(() => s.food.id),
   });
   await buy('2026-10-01', 'Edeka', '5', [['Milch', '2', '1,19'], ['Brot', '1', '2,50']]);
   await buy('2026-10-08', 'Aldi', '3', [['milch ', '3', '0,99']]);
@@ -146,7 +195,9 @@ test('Auswertungen: Ausgaben nach Geschäft und Artikel', async (t) => {
 
   const ctx = await loadContext(s.repos, s.a.id);
   const month = monthlySummary(ctx, 2026, 10);
-  assert.deepEqual(month.expenseByMerchant.map((m) => [m.name, m.sum]), [['Ohne Geschäft', -700], ['Edeka', -500], ['Aldi', -300]]);
+  assert.deepEqual(month.expenseByMerchant.map((m) => [m.name, m.sum]), [['Ohne Geschäft', -700], ['Edeka', -488], ['Aldi', -297]]);
+  // Kategorien über die Positionen; die Ausgabe ohne Positionen zählt zu ihrer Kategorie
+  assert.deepEqual(month.expenseByCategory.map((c) => [c.name, c.sum]), [['Lebensmittel', -785], ['Sonstige Ausgaben', -700]]);
 
   const stats = articleStats(ctx, { from: '2026-10-01', to: '2026-10-31' });
   const milk = stats.items.find((i) => i.name.trim() === 'milch');
@@ -176,11 +227,13 @@ test('HTTP: Ausgabe mit Kassenzettel hochladen, ansehen, Zugriffsschutz', async 
   const anna = await login('anna');
   assert.match(anna.html, /enctype="multipart\/form-data"/);
   assert.match(anna.html, /data-shopping/);
+  assert.match(anna.html, /name="item_category"/);
+  assert.doesNotMatch(anna.html, /name="category_id"/); // Ausgaben: Kategorie je Position
 
   const form = new FormData();
-  for (const [k, v] of Object.entries({ _csrf: anna.csrf, type: 'expense', date: '2026-10-02', amount: '4,99', description: 'Einkauf', account_id: s.giro.id, category_id: s.food.id, merchant: 'Edeka' })) form.append(k, v);
-  form.append('item_name', 'Milch'); form.append('item_qty', '1'); form.append('item_price', '1,19');
-  form.append('item_name', 'Käse'); form.append('item_qty', '1'); form.append('item_price', '3,80');
+  for (const [k, v] of Object.entries({ _csrf: anna.csrf, type: 'expense', date: '2026-10-02', description: 'Einkauf', account_id: s.giro.id, merchant: 'Edeka' })) form.append(k, v);
+  form.append('item_name', 'Milch'); form.append('item_qty', '1'); form.append('item_price', '1,19'); form.append('item_category', s.food.id);
+  form.append('item_name', 'Käse'); form.append('item_qty', '1'); form.append('item_price', '3,80'); form.append('item_category', s.food.id);
   form.append('receipt', new Blob([JPEG], { type: 'image/jpeg' }), 'bon.jpg');
   const res = await fetch(`${base}/buchungen`, { method: 'POST', body: form, redirect: 'manual', headers: { cookie: anna.cookie } });
   assert.equal(res.status, 302);

@@ -12,6 +12,8 @@ const { today, parts, monthRange, formatDate, MONTH_NAMES } = require('../utils/
 const { toCsv, centsToCsv } = require('../utils/csv');
 const { NotFoundError } = require('../utils/errors');
 const purchase = require('../services/purchase');
+const { articleSuggestions } = require('../services/articleMemory');
+const tree = require('../services/categoryTree');
 const { handleForm, sortByName, contextOptions } = require('./helpers');
 
 const TYPES = { einnahme: 'income', ausgabe: 'expense', transfer: 'transfer' };
@@ -22,6 +24,7 @@ function itemValues(items = []) {
     item_name: items.map((i) => i.name),
     item_qty: items.map((i) => String(i.quantity).replace('.', ',')),
     item_price: items.map((i) => centsToInput(i.unit_price_cents)),
+    item_category: items.map((i) => i.category_id || ''),
   };
 }
 const TITLES = { income: 'Einnahme', expense: 'Ausgabe', transfer: 'Transfer' };
@@ -52,11 +55,15 @@ module.exports = (repos) => {
   /** Daten für das Buchungsformular. */
   async function formData(userId, type, { includeHidden = false } = {}) {
     const ctx = await loadContext(repos, userId);
+    const categories = type === 'transfer' ? [] : await visibleCategories(repos, userId, { kind: type, includeHidden });
     return {
       merchants: knownMerchants(ctx),
       accounts: sortByName(ctx.accounts.filter((a) => !a.archived)),
       assets: sortByName(ctx.assets.filter((a) => !a.archived)),
-      categories: type === 'transfer' ? [] : await visibleCategories(repos, userId, { kind: type, includeHidden }),
+      categories,
+      articleMemory: type === 'expense'
+        ? await articleSuggestions(repos, userId, new Set(categories.map((c) => c.id)))
+        : { map: {}, names: [] },
       unitLabels: recurring.UNIT_LABELS,
       monthNames: MONTH_NAMES,
     };
@@ -93,10 +100,14 @@ module.exports = (repos) => {
     const [y, m] = filters.monat.split('-').map(Number);
     const { from, to } = monthRange(y, m);
     const q = filters.q.toLowerCase();
+    // Eine Oberkategorie umfasst alle Unterkategorien; Ausgaben zählen über ihre Positionen
+    const all = [...ctx.categoriesById.values()];
+    const wanted = new Set(filters.kategorie.flatMap((id) => [...tree.withDescendants(all, id)]));
+    const inCategory = (t) => !wanted.size || ctx.allocations(t).some((a) => wanted.has(a.category_id));
     const rows = ctx.rows
       .filter((t) => filters.alle || (t.date >= from && t.date <= to))
       .filter((t) => allows(filters.konto, t.account_id))
-      .filter((t) => allows(filters.kategorie, t.category_id))
+      .filter(inCategory)
       .filter((t) => allows(filters.art, ctx.classify(t)))
       .filter((t) => allows(filters.geschaeft, t.merchant))
       .filter((t) => !q || searchText(ctx, t).includes(q))
@@ -133,7 +144,7 @@ module.exports = (repos) => {
         formatDate(t.date),
         ctx.accountsById.get(t.account_id)?.name ?? '',
         KIND[ctx.classify(t)],
-        ctx.label(t),
+        t.type === 'transfer' ? ctx.label(t) : ctx.categoryLabels(t).join('; '),
         t.merchant || '',
         t.description,
         t.note,

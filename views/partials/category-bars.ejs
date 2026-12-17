@@ -1,0 +1,11 @@
+<%#
+  Summen je Kategorie als aufklappbarer Baum mit Balken (F-52).
+  Erwartet: nodes (utils/charts.barTree), cssClass, empty
+%>
+<% if (!nodes.length) { %>
+  <p class="muted"><%= empty %></p>
+<% } else { %>
+<div class="category-bars bar-table <%= cssClass %>">
+  <% nodes.forEach((node) => { %><%- include('category-node', { node, depth: 0 }) %><% }) %>
+</div>
+<% } %>

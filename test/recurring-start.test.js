@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { setup, user, account } = require('./helpers');
+const { setup, user, account, expenseCategory } = require('./helpers');
 const recurring = require('../src/services/recurring');
 const tx = require('../src/services/transactions');
 
@@ -15,7 +15,7 @@ async function series(t) {
   const giro = await account(env.repos, 'Giro', [a.id], { opening_date: '2026-01-01' });
   // Miete jeden Monat am 1., ab 01.08.2026 (Samstag → 03.08.), 01.11.2026 ist ein Sonntag → 02.11.
   const { recurring: rec } = await recurring.createFromForm(env.repos, a.id, {
-    type: 'expense', date: '2026-08-01', amount: '1000', description: 'Miete', account_id: giro.id,
+    type: 'expense', category_id: await expenseCategory(env.repos), date: '2026-08-01', amount: '1000', description: 'Miete', account_id: giro.id,
     recurring: '1', interval_count: '1', interval_unit: 'month', day_of_month: '1', end_date: '',
   }, TODAY);
   const rows = async () => (await env.repos.transactions.findAll({ recurring_id: rec.id }))

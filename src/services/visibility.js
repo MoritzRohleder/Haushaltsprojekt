@@ -1,5 +1,7 @@
 'use strict';
 
+const tree = require('./categoryTree');
+
 const { NotFoundError } = require('../utils/errors');
 
 /** Sichtbarkeitsregeln (Spec Kapitel 4). */
@@ -46,23 +48,27 @@ async function canUseCategory(repos, userId, category) {
 }
 
 /**
- * Standard-Kategorien (ohne owner_id), die eigenen und die der Mitinhaber.
+ * Standard-Kategorien (ohne owner_id), die eigenen und die der Mitinhaber – als Baum
+ * sortiert, mit `label` (Pfad wie „Mobilität › Auto › Tanken“), `depth` und `shopping`.
  * Kategorien anderer tragen `shared_by` (Name des Erstellers).
- * Vom Nutzer ausgeblendete Standard-Kategorien (F-15) fehlen, außer mit includeHidden.
+ * Ausgeblendete (F-15) und archivierte Kategorien wirken auf alle Unterkategorien;
+ * sie fehlen, außer mit includeHidden bzw. includeArchived.
  */
 async function visibleCategories(repos, userId, { kind, includeArchived = false, includeHidden = false } = {}) {
-  const [user, owners, users] = await Promise.all([
-    repos.users.findById(userId), categoryOwnerIds(repos, userId), repos.users.findAll(),
+  const [user, owners, users, all] = await Promise.all([
+    repos.users.findById(userId), categoryOwnerIds(repos, userId), repos.users.findAll(), repos.categories.findAll(),
   ]);
   const names = new Map(users.map((u) => [u.id, u.username]));
-  const hidden = new Set(includeHidden ? [] : user?.hidden_category_ids || []);
-  return (await repos.categories.findAll())
+  const byId = new Map(all.map((c) => [c.id, c]));
+  const hiddenRoots = includeHidden ? [] : user?.hidden_category_ids || [];
+  const hidden = new Set(hiddenRoots.flatMap((id) => [...tree.withDescendants(all, id)]));
+  const list = all
     .filter((c) => c.owner_id === null || owners.has(c.owner_id))
     .filter((c) => !hidden.has(c.id))
     .filter((c) => !kind || c.kind === kind)
-    .filter((c) => includeArchived || !c.archived)
-    .map((c) => (c.owner_id && c.owner_id !== userId ? { ...c, shared_by: names.get(c.owner_id) ?? '?' } : c))
-    .sort((a, b) => a.name.localeCompare(b.name, 'de'));
+    .filter((c) => includeArchived || !tree.isArchived(byId, c.id))
+    .map((c) => (c.owner_id && c.owner_id !== userId ? { ...c, shared_by: names.get(c.owner_id) ?? '?' } : c));
+  return tree.decorate(byId, list);
 }
 
 /** Eine Buchung ist sichtbar, wenn ihr Konto sichtbar ist (S-02). */

@@ -64,6 +64,14 @@ function statusOf(rec) {
   return nextOccurrenceAfter(rec, rec.last_generated_date) ? 'laufend' : 'beendet';
 }
 
+/** Kategorien einer Vorlage als Text: Ausgaben über ihre Positionen (F-28a). */
+function categoryText(ctx, rec, kind) {
+  if (rec.type === 'transfer') return kind !== 'transfer' ? 'Übertrag' : '';
+  const ids = rec.type === 'expense' && rec.items?.length ? rec.items.map((i) => i.category_id) : [rec.category_id];
+  const labels = [...new Set(ids.filter(Boolean).map((id) => ctx.categoryPath(id)))];
+  return labels.join(' · ');
+}
+
 /** Eine Vorlage mit allen Angaben für Tabelle, Filter und Summen. */
 function describe(ctx, rec) {
   const from = ctx.accountsById.get(rec.account_id)?.name ?? '?';
@@ -80,7 +88,7 @@ function describe(ctx, rec) {
     // Violett für alles, was gespart wird (Anlagen und Sparkonten)
     kindClass: saving && saving.sign > 0 ? 'asset' : kind,
     route: rec.type === 'transfer' ? `${from} → ${target}` : from,
-    category: ctx.categoriesById.get(rec.category_id)?.name ?? (rec.type === 'transfer' && kind !== 'transfer' ? 'Übertrag' : ''),
+    category: categoryText(ctx, rec, kind),
     rhythm: describeInterval(rec),
     status,
     ...nextDates(rec, status),

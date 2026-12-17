@@ -143,7 +143,7 @@ Pfeile zeigen in Richtung des Verweises: `A ──► B` heißt „A speichert d
 | `owner_ids` | Konto / Anlage → Nutzer | Inhaber (einer oder mehrere) |
 | `owner_id` | Kategorie → Nutzer | Eigene Kategorie eines Nutzers; leer = Standard-Kategorie |
 | `account_id` | Buchung → Konto | Das Konto, zu dem die Buchung gehört (immer genau eins) |
-| `category_id` | Buchung → Kategorie | Einordnung der Einnahme/Ausgabe (optional, nicht bei Transfers) |
+| `category_id` | Buchung → Kategorie | Kategorie einer Einnahme (Pflicht). Ausgaben: leer, die Kategorien stehen an den Positionen (`items[].category_id`) |
 | `counter_account_id` | Buchung → Konto | Gegenkonto bei Transfer Konto↔Konto |
 | `transfer_id` | Buchung ↔ Buchung | Verknüpft die zwei Hälften eines Transfers |
 | `counter_asset_id` | Buchung → Anlage | Anlage bei Ein-/Auszahlung |
@@ -184,6 +184,7 @@ Pfeile zeigen in Richtung des Verweises: `A ──► B` heißt „A speichert d
 | `id` | UUID | ja | |
 | `name` | Text | ja | |
 | `kind` | Enum | ja | `income` oder `expense` – steuert, bei welcher Buchungsart sie angeboten wird |
+| `parent_id` | UUID → categories | nein | Oberkategorie (F-13b); leer = Hauptkategorie. Beliebig tief, gleiche Art wie die Oberkategorie, keine Kreise. Ausblenden, Archivieren und „Einkauf“ gelten auch für alle Unterkategorien |
 | `merchant_required` | Boolean | ja | „Einkauf“: Bei Ausgaben dieser Kategorie ist das Geschäft Pflicht. Ab Werk bei Lebensmittel, Haushalt, Kleidung, Geschenke. Umschaltbar in der Oberfläche (bei Standard-Kategorien für alle Nutzer) |
 | `owner_id` | UUID → users | nein | Leer = **Standard-Kategorie** (für alle sichtbar); gesetzt = eigene Kategorie dieses Nutzers |
 | `archived` | Boolean | ja | |
@@ -214,12 +215,12 @@ Vorschlag für die erzeugte Liste:
 | `transfer_id` | UUID | nur Transfer Konto↔Konto | Verknüpft die beiden Hälften (beide haben dieselbe `transfer_id`) |
 | `counter_account_id` | UUID → accounts | nur Transfer Konto↔Konto | Das jeweils andere Konto |
 | `counter_asset_id` | UUID → assets | nur Transfer Konto↔Anlage | Die Anlage, in die eingezahlt (Betrag `< 0`) bzw. aus der ausgezahlt (Betrag `> 0`) wird |
-| `category_id` | UUID → categories | nein | Nicht bei Transfers |
+| `category_id` | UUID → categories | nein | Nur bei Einnahmen. Ausgaben haben ihre Kategorien je Position |
 | `description` | Text | ja | Kurzer Text, z. B. „Wocheneinkauf“ |
 | `note` | Text | nein | Freitext |
 | `recurring_id` | UUID → recurring | nein | Gesetzt, wenn aus einer wiederkehrenden Buchung erzeugt |
 | `merchant` | Text | nur Ausgabe | Geschäft, z. B. „Edeka“ (max. 80 Zeichen). Pflicht, wenn die Kategorie `merchant_required` hat – außer bei automatisch erzeugten Buchungen |
-| `items` | Liste | nur Ausgabe | Artikel: `{ name, quantity, unit_price_cents, total_cents }` mit `total_cents = round(quantity × unit_price_cents)`. Menge ist eine ganze Zahl ≥ 1 (Stückzahl), Stückpreis darf negativ sein (Pfand, Rabatt). Reine Aufstellung – der Betrag der Buchung wird nicht daraus berechnet; Abweichungen werden nur angezeigt |
+| `items` | Liste | ja bei Ausgabe | Positionen (F-28a): `{ name, quantity, unit_price_cents, total_cents, category_id }` mit `total_cents = round(quantity × unit_price_cents)`. Mindestens eine; jede mit Kategorie (Ausgaben-Kategorie). Menge ist eine ganze Zahl ≥ 1, Stückpreis darf negativ sein (Pfand, Rabatt). Der **Betrag der Ausgabe ist die Summe der Positionen** (> 0). Eine einzelne Position ohne Namen heißt wie die Beschreibung |
 | `receipt` | Objekt | nur Ausgabe | Kassenzettel: `{ file, mime, original_name, size }`; Datei in `data/uploads/` (siehe 10.3) |
 | `created_by` | UUID → users | ja | Nur zur Information, wer die Buchung erfasst hat. Bestimmt **nicht**, wem sie gehört |
 | `created_at`, `updated_at` | Zeitstempel | ja | |
@@ -359,6 +360,8 @@ Ausgaben         = Σ Buchungen, eingeordnet als Ausgabe   (negativ)
 Saldo des Monats = Einnahmen + Ausgaben
 ```
 
+**Nach Kategorie:** Jede Buchung wird auf ihre Kategorien aufgeteilt – Ausgaben je Position, Einnahmen auf ihre Kategorie, Transfers ohne sichtbare Gegenseite auf „Überträge“. Die Summe einer Kategorie enthält die ihrer Unterkategorien. (Ältere Daten, bei denen die Positionen nicht den Betrag ergeben, wurden bei der Umstellung um eine Position „Übrige Positionen“ ergänzt.)
+
 Transfers erscheinen **nicht** in der Monatsbilanz, aber in der Kontoübersicht des jeweiligen Kontos und in der Transfer-Liste des Monats.
 Zur Information zeigt die Monatsübersicht zusätzlich **„In Anlagen gespart“** = Σ Einzahlungen − Σ Auszahlungen des Monats bei sichtbaren Anlagen.
 
@@ -434,6 +437,7 @@ Priorität: **M** = Muss (MVP), **S** = Soll (kurz nach MVP), **K** = Kann (spä
 | F-12 | Standard-Kategorien beim ersten Start als Startdaten erzeugen (siehe 5.2, Kategorie) | M |
 | F-13 | Eigene Kategorien für Einnahmen und Ausgaben anlegen, bearbeiten, archivieren | M |
 | F-13a | Eigene Kategorien sind für Mitinhaber sichtbar und verwendbar (Nutzer, die mindestens ein Konto gemeinsam haben); ändern, archivieren und löschen nur durch den Ersteller. Die bisherige Kategorie einer Buchung bleibt beim Bearbeiten immer gültig | M |
+| F-13b | **Unterkategorien** beliebig tief (`parent_id`): anlegen unter einer sichtbaren Kategorie (Art von der Oberkategorie), eigene verschieben (ohne Kreise), löschen nur ohne Unterkategorien; Anzeige als Baum bzw. mit Pfad („Mobilität › Auto › Tanken“); Filter auf eine Kategorie umfasst ihre Unterkategorien | M |
 | F-14 | Löschen von Konten, Anlagen und Kategorien nur, wenn nichts mehr daran hängt (keine Buchungen/Stände) – sonst nur Archivieren | M |
 | F-15 | Standard-Kategorien für sich selbst ausblenden | K |
 
@@ -450,7 +454,9 @@ Priorität: **M** = Muss (MVP), **S** = Soll (kurz nach MVP), **K** = Kann (spä
 | F-25a | **Vorgemerkte Buchungen**: Buchung mit künftigem Datum zählt erst ab diesem Datum zum aktuellen Kontostand und Anlagenwert; Kennzeichnung „vorgemerkt“ in allen Listen, eigener Abschnitt im Dashboard, Hinweis in der Kontoansicht (6.1) | M |
 | F-26 | Buchung duplizieren („nochmal buchen“) | K |
 | F-27 | **Geschäft** bei Ausgaben; Pflicht bei Einkaufs-Kategorien (`merchant_required`), Vorschläge aus bisherigen Eingaben | S |
-| F-28 | **Artikel** zu einer Ausgabe erfassen (Name, Menge, Stückpreis); Hinweis, wenn die Summe vom Betrag abweicht | S |
+| F-28 | **Positionen** einer Ausgabe erfassen (Name, Kategorie, Menge, Stückpreis); der Betrag ist ihre Summe | M |
+| F-28a | **Kategorie je Position**: Jede Position einer Ausgabe hat eine Kategorie; die Ausgabe selbst hat keine. Ein Einkauf kann so auf mehrere Kategorien verteilt werden; Auswertungen, Filter und Listen zählen je Position. Das Geschäft ist Pflicht, sobald eine Position eine „Einkauf“-Kategorie (auch geerbt) hat. Regelmäßige Ausgaben speichern ihre Positionen in der Vorlage | M |
+| F-28b | **Gedächtnis Artikel → Kategorie**: Für einen Artikelnamen (ohne Groß-/Kleinschreibung) wird die zuletzt verwendete Kategorie vorausgefüllt – über alle Ausgaben, die der Nutzer sieht; bekannte Artikelnamen werden beim Tippen vorgeschlagen. Ohne gewählte Kategorie füllt der Server sie ebenfalls aus dem Gedächtnis | S |
 | F-29 | **Kassenzettel** (Foto JPG/PNG/WebP/HEIC oder PDF, max. 15 MB) an eine Ausgabe hängen, ansehen, ersetzen, entfernen | S |
 
 ### 7.4 Wiederkehrende Buchungen
@@ -486,7 +492,7 @@ Priorität: **M** = Muss (MVP), **S** = Soll (kurz nach MVP), **K** = Kann (spä
 |----|-------------|------|
 | F-50 | **Dashboard**: Kontostände aller sichtbaren Konten, Summe Konten, Anlagen mit aktuellem Wert, Gesamtvermögen | M |
 | F-51 | **Monatsübersicht**: Einnahmen, Ausgaben, Saldo des Monats und „In Anlagen gespart“ (6.5); Blättern zwischen Monaten | M |
-| F-52 | Monatsübersicht aufgeschlüsselt nach Kategorie (inkl. „Überträge“) | M |
+| F-52 | Monatsübersicht aufgeschlüsselt nach Kategorie (inkl. „Überträge“) – als Baum: jede Kategorie enthält die Beträge ihrer Unterkategorien, aufklappbar | M |
 | F-53 | Monatsübersicht aufgeschlüsselt nach Konto | M |
 | F-54 | **Transfers des Monats** als eigene Liste (Von → Nach, Betrag) | M |
 | F-55 | **Kontoübersicht**: alle Buchungen eines Kontos inkl. Transfers mit laufendem Saldo | M |

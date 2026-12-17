@@ -7,7 +7,7 @@ const {
   INTERVAL_UNITS, occurrence, nextOccurrenceAfter, addDays, parts, daysInMonth, isValidDate, formatDate, today: todayIso,
 } = require('../utils/dates');
 const {
-  prepareBooking, prepareTransfer, createBooking, createTransfer, parseEndpoint,
+  prepareBooking, prepareTransfer, createBooking, createTransfer, parseEndpoint, readExpense,
 } = require('./transactions');
 const { visibleAccounts, isOwner } = require('./visibility');
 const { nextBankDay } = require('../utils/bankdays');
@@ -86,9 +86,8 @@ function readRecurringOptions(input) {
   if (input.type === 'transfer' && parseEndpoint(input.from)?.kind === 'asset') {
     errors.push('Regelmäßige Auszahlungen aus einer Anlage werden nicht unterstützt.');
   }
-  const hasItems = [].concat(input.item_name ?? []).some((n) => String(n).trim());
-  if (hasItems || input.receiptUpload?.size) {
-    errors.push('Artikel und Kassenzettel gehören zu einer einzelnen Buchung – bei regelmäßigen Buchungen bitte weglassen.');
+  if (input.receiptUpload?.size) {
+    errors.push('Ein Kassenzettel gehört zu einer einzelnen Buchung – bei regelmäßigen Buchungen bitte weglassen.');
   }
   if (errors.length) throw new ValidationError(errors);
   return interval;
@@ -119,6 +118,8 @@ async function createFromForm(repos, userId, input, today = todayIso()) {
       to_asset_id: input.type === 'transfer' && to.kind === 'asset' ? to.id : null,
       amount_cents: Math.abs(first.amount_cents),
       category_id: first.category_id,
+      // Ausgaben: Positionen mit Kategorien (F-28a) – jede erzeugte Buchung übernimmt sie
+      items: input.type === 'expense' ? templateItems(first.items) : undefined,
       merchant: first.merchant || '',
       description: first.description,
       note: first.note,
@@ -133,7 +134,26 @@ async function createFromForm(repos, userId, input, today = todayIso()) {
   });
 }
 
-/** Formularwerte für eine Buchung aus der Vorlage; `planned` ist der planmäßige Termin. */
+/** Positionen einer Vorlage (ohne berechnete Summen). */
+const templateItems = (items = []) => items.map(({ name, quantity, unit_price_cents, category_id }) => ({
+  name, quantity, unit_price_cents, total_cents: Math.round(quantity * unit_price_cents), category_id,
+}));
+
+/** Positionen als Formularfelder (item_name, item_qty, item_price, item_category). */
+function itemFields(items) {
+  return {
+    item_name: items.map((i) => i.name),
+    item_qty: items.map((i) => String(i.quantity)),
+    item_price: items.map((i) => centsToInput(i.unit_price_cents)),
+    item_category: items.map((i) => i.category_id || ''),
+  };
+}
+
+/**
+ * Formularwerte für eine Buchung aus der Vorlage; `planned` ist der planmäßige Termin.
+ * Ausgaben-Vorlagen übergeben ihre Positionen; ältere Vorlagen ohne Positionen ihre
+ * eine Kategorie und den Betrag (wird zu einer Position).
+ */
 function toInput(rec, date, planned = date) {
   const base = {
     type: rec.type,
@@ -145,7 +165,8 @@ function toInput(rec, date, planned = date) {
     recurring_id: rec.id,
   };
   if (rec.type !== 'transfer') {
-    return { ...base, account_id: rec.account_id, category_id: rec.category_id, merchant: rec.merchant || '' };
+    const booking = { ...base, account_id: rec.account_id, category_id: rec.category_id, merchant: rec.merchant || '' };
+    return rec.type === 'expense' && rec.items?.length ? { ...booking, ...itemFields(rec.items) } : booking;
   }
   return {
     ...base,
@@ -300,10 +321,22 @@ async function rebuildFromStart(repos, rec, updated, today) {
 async function updateRecurring(repos, userId, id, input, today = todayIso()) {
   const rec = await getForUser(repos, userId, id);
   const errors = [];
-  const amount_cents = v.positiveAmount(input.amount, 'Betrag', errors);
   const description = v.text(input.description, { label: 'Beschreibung', required: true, max: 120 }, errors);
   const note = v.text(input.note, { label: 'Notiz', max: 500 }, errors);
-  const merchant = v.text(input.merchant, { label: 'Geschäft', max: 80 }, errors);
+  // Ausgaben: Positionen mit Kategorien; der Betrag ist ihre Summe (F-28a)
+  let amount_cents;
+  let merchant = v.text(input.merchant, { label: 'Geschäft', max: 80 }, errors);
+  let items;
+  if (rec.type === 'expense') {
+    const keepIds = [rec.category_id, ...(rec.items || []).map((i) => i.category_id)].filter(Boolean);
+    const legacy = rec.items?.length ? {} : { category_id: input.category_id ?? rec.category_id };
+    const p = await readExpense(repos, { ...input, ...legacy }, { userId }, errors, { description, keepIds });
+    items = templateItems(p.items);
+    amount_cents = p.total;
+    merchant = p.merchant;
+  } else {
+    amount_cents = v.positiveAmount(input.amount, 'Betrag', errors);
+  }
   const start_date = input.start_date === undefined
     ? rec.start_date
     : v.date(input.start_date, 'Startdatum', errors);
@@ -312,7 +345,7 @@ async function updateRecurring(repos, userId, id, input, today = todayIso()) {
   if (errors.length) throw new ValidationError(errors);
 
   const changes = { amount_cents, description, note, ...interval };
-  if (rec.type === 'expense') changes.merchant = merchant;
+  if (rec.type === 'expense') Object.assign(changes, { merchant, items, category_id: null });
 
   if (start_date !== rec.start_date) {
     changes.start_date = start_date;

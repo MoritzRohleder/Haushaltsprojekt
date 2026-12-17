@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const session = require('express-session');
-const { setup } = require('./helpers');
+const { setup, expenseCategory } = require('./helpers');
 const { createApp } = require('../src/app');
 const { today } = require('../src/utils/dates');
 
@@ -68,11 +68,11 @@ test('Kompletter Ablauf: Registrieren, Konto, Buchungen, Anlage, Übersicht', as
 
   // Ausgabe mit Fehler → Formular mit Meldung
   const token = await anna.csrf('/buchungen/neu?typ=ausgabe');
-  res = await anna.request('/buchungen', { method: 'POST', form: { _csrf: token, type: 'expense', date: '2026-01-02', amount: 'abc', description: 'Einkauf', account_id: accountId } });
+  res = await anna.request('/buchungen', { method: 'POST', form: { _csrf: token, type: 'expense', category_id: await expenseCategory(repos), date: '2026-01-02', amount: 'abc', description: 'Einkauf', account_id: accountId } });
   assert.equal(res.status, 400);
   assert.match(res.html, /kein gültiger Betrag/);
 
-  res = await anna.request('/buchungen', { method: 'POST', form: { _csrf: token, type: 'expense', date: '2026-01-02', amount: '86,40', description: 'Einkauf', account_id: accountId } });
+  res = await anna.request('/buchungen', { method: 'POST', form: { _csrf: token, type: 'expense', category_id: await expenseCategory(repos), date: '2026-01-02', amount: '86,40', description: 'Einkauf', account_id: accountId } });
   assert.equal(res.status, 302);
 
   // Anlage mit Startwert und Sparrate
@@ -144,9 +144,9 @@ test('Sicherheits-Header, Health-Check, Theme, Auswertung, Export, Nochmal buche
   // Buchung, Export, Nochmal buchen
   const acc = await c.request('/konten', { method: 'POST', form: { _csrf: token, name: 'Giro', type: 'giro', opening_balance: '0', opening_date: '2026-01-01', owner_ids: userId } });
   const accountId = acc.location.split('/').pop();
-  await c.request('/buchungen', { method: 'POST', form: { _csrf: token, type: 'expense', date: '2026-02-03', amount: '12,34', description: 'Bäcker; Brot', account_id: accountId } });
+  await c.request('/buchungen', { method: 'POST', form: { _csrf: token, type: 'expense', category_id: await expenseCategory(repos), date: '2026-02-03', amount: '12,34', description: 'Bäcker; Brot', account_id: accountId } });
   const csv = await c.request('/buchungen/export.csv?alle=1');
-  assert.match(csv.html, /03\.02\.2026;Giro;Ausgabe;Ohne Kategorie;;"Bäcker; Brot";;-12,34;;;/);
+  assert.match(csv.html, /03\.02\.2026;Giro;Ausgabe;Sonstige Ausgaben;;"Bäcker; Brot";;-12,34;"Bäcker; Brot \(1 × 12,34\)";;/);
   const rowId = (await repos.transactions.findAll())[0].id;
   const dup = await c.request(`/buchungen/neu?vorlage=${rowId}`);
   assert.match(dup.html, /value="12,34"/);
@@ -190,7 +190,7 @@ test('Mehrfachauswahl: mehrere Konten und Arten filtern, Export übernimmt die A
   for (const name of ['Giro', 'Bar', 'Tagesgeld']) {
     const r = await c.request('/konten', { method: 'POST', form: { _csrf: token, name, type: 'giro', opening_balance: '0', opening_date: '2026-01-01', owner_ids: userId } });
     ids[name] = r.location.split('/').pop();
-    await c.request('/buchungen', { method: 'POST', form: { _csrf: token, type: 'expense', date: '2026-02-03', amount: '5', description: `Ausgabe ${name}`, account_id: ids[name] } });
+    await c.request('/buchungen', { method: 'POST', form: { _csrf: token, type: 'expense', category_id: await expenseCategory(repos), date: '2026-02-03', amount: '5', description: `Ausgabe ${name}`, account_id: ids[name] } });
     await c.request('/buchungen', { method: 'POST', form: { _csrf: token, type: 'income', date: '2026-02-04', amount: '7', description: `Einnahme ${name}`, account_id: ids[name] } });
   }
   const list = (await c.request(`/buchungen?monat=2026-02&konto=${ids.Giro}&konto=${ids.Bar}&art=expense`)).html;
@@ -223,7 +223,7 @@ test('Nach dem Erfassen geht es in die Ansicht des betroffenen Kontos; Ersteller
   const giro = await make('Giro', ['anna']);
   const joint = await make('Gemeinsam', ['anna', 'ben']);
 
-  let res = await anna.request('/buchungen', { method: 'POST', form: { _csrf: token, type: 'expense', date: '2026-02-03', amount: '5', description: 'Brot', account_id: joint } });
+  let res = await anna.request('/buchungen', { method: 'POST', form: { _csrf: token, type: 'expense', category_id: await expenseCategory(repos), date: '2026-02-03', amount: '5', description: 'Brot', account_id: joint } });
   assert.equal(res.location, `/konten/${joint}`);
   res = await anna.request('/buchungen', { method: 'POST', form: { _csrf: token, type: 'transfer', date: '2026-02-04', amount: '50', description: 'Umbuchung', from: `account:${giro}`, to: `account:${joint}` } });
   assert.equal(res.location, `/konten/${giro}`);
@@ -247,7 +247,7 @@ test('Nach dem Erfassen geht es in die Ansicht des betroffenen Kontos; Ersteller
   assert.doesNotMatch(annasView, /by-other/); // die eigenen Einträge nicht
   // Bens eigener Eintrag wird bei anna hervorgehoben
   const benToken = await ben.csrf('/');
-  await ben.request('/buchungen', { method: 'POST', form: { _csrf: benToken, type: 'expense', date: '2026-02-06', amount: '7', description: 'Milch', account_id: joint } });
+  await ben.request('/buchungen', { method: 'POST', form: { _csrf: benToken, type: 'expense', category_id: await expenseCategory(repos), date: '2026-02-06', amount: '7', description: 'Milch', account_id: joint } });
   assert.match((await anna.request(`/konten/${joint}`)).html, /class="row-expense by-other">\s*<td>06\.02\.2026/);
 });
 
@@ -266,11 +266,11 @@ test('Zurück, woher man kam: nach Speichern, Löschen und Abbrechen', async (t)
   let html = await get('/buchungen/neu?typ=ausgabe', `${base}/buchungen?monat=2026-02&art=expense`);
   assert.equal(backField(html), '/buchungen?monat=2026-02&art=expense');
   assert.match(html, /href="\/buchungen\?monat=2026-02&amp;art=expense" role="button" class="secondary outline">Abbrechen/);
-  let res = await c.request('/buchungen', { method: 'POST', form: { _csrf: token, type: 'expense', date: '2026-02-03', amount: '5', description: 'Brot', account_id: giro, back: '/buchungen?monat=2026-02&art=expense' } });
+  let res = await c.request('/buchungen', { method: 'POST', form: { _csrf: token, type: 'expense', category_id: await expenseCategory(repos), date: '2026-02-03', amount: '5', description: 'Brot', account_id: giro, back: '/buchungen?monat=2026-02&art=expense' } });
   assert.equal(res.location, '/buchungen?monat=2026-02&art=expense');
 
   // „Speichern & weitere“ behält die Herkunft für das nächste Formular
-  res = await c.request('/buchungen', { method: 'POST', form: { _csrf: token, type: 'expense', date: '2026-02-04', amount: '6', description: 'Milch', account_id: giro, weitere: '1', back: '/' } });
+  res = await c.request('/buchungen', { method: 'POST', form: { _csrf: token, type: 'expense', category_id: await expenseCategory(repos), date: '2026-02-04', amount: '6', description: 'Milch', account_id: giro, weitere: '1', back: '/' } });
   assert.equal(res.location, '/buchungen/neu?typ=ausgabe&zurueck=%2F');
   assert.equal(backField(await get(res.location)), '/');
 
@@ -290,7 +290,7 @@ test('Zurück, woher man kam: nach Speichern, Löschen und Abbrechen', async (t)
   assert.equal(backField(await get('/buchungen/neu?typ=ausgabe', `${base}/konten/neu`)), undefined);
 
   // Aktion auf einer Seite (Pausieren in der gefilterten Liste) → zurück auf genau diese Seite
-  await c.request('/buchungen', { method: 'POST', form: { _csrf: token, type: 'expense', date: '2026-02-01', amount: '9', description: 'Abo', account_id: giro, recurring: '1', interval_count: '1', interval_unit: 'month' } });
+  await c.request('/buchungen', { method: 'POST', form: { _csrf: token, type: 'expense', category_id: await expenseCategory(repos), date: '2026-02-01', amount: '9', description: 'Abo', account_id: giro, recurring: '1', interval_count: '1', interval_unit: 'month' } });
   const rec = (await repos.recurring.findAll())[0];
   const paused = await fetch(`${base}/wiederkehrend/${rec.id}/aktiv`, {
     method: 'POST', redirect: 'manual',
@@ -298,4 +298,33 @@ test('Zurück, woher man kam: nach Speichern, Löschen und Abbrechen', async (t)
     body: new URLSearchParams({ _csrf: token, active: 'false' }).toString(),
   });
   assert.equal(paused.headers.get('location'), '/wiederkehrend?art=expense');
+});
+
+test('Kategorie-Filter umfasst Unterkategorien und Positionen; Kategorienseite als Baum', async (t) => {
+  const { base, repos } = await start(t);
+  const c = client(base);
+  await c.request('/registrieren', { method: 'POST', form: { username: 'anna', password: 'geheim123', passwordRepeat: 'geheim123' } });
+  const userId = (await repos.users.findAll())[0].id;
+  const token = await c.csrf('/');
+  const giro = (await c.request('/konten', { method: 'POST', form: { _csrf: token, name: 'Giro', type: 'giro', opening_balance: '0', opening_date: '2026-01-01', owner_ids: userId } })).location.split('/').pop();
+  const mobility = await expenseCategory(repos, 'Mobilität');
+  const food = await expenseCategory(repos, 'Lebensmittel');
+  await c.request('/kategorien', { method: 'POST', form: { _csrf: token, name: 'Tanken', parent_id: mobility } });
+  const fuel = (await repos.categories.findAll()).find((x) => x.name === 'Tanken').id;
+  const page = (await c.request('/kategorien')).html;
+  assert.match(page, /class="depth-1">\s*Tanken/);
+
+  const post = (form) => c.request('/buchungen', { method: 'POST', form: new URLSearchParams([['_csrf', token], ['type', 'expense'], ['date', '2026-02-03'], ['account_id', giro], ...form]) });
+  await post([['description', 'Tankstelle'], ['merchant', 'Aral'], ['item_name', 'Super'], ['item_qty', '1'], ['item_price', '50'], ['item_category', fuel],
+    ['item_name', 'Brötchen'], ['item_qty', '1'], ['item_price', '2'], ['item_category', food]]);
+  await post([['description', 'Supermarkt'], ['merchant', 'Edeka'], ['item_name', 'Milch'], ['item_qty', '1'], ['item_price', '1'], ['item_category', food]]);
+
+  const byMobility = (await c.request(`/buchungen?monat=2026-02&kategorie=${mobility}`)).html;
+  assert.match(byMobility, /Tankstelle/);
+  assert.doesNotMatch(byMobility, /Supermarkt/);
+  const byFood = (await c.request(`/buchungen?monat=2026-02&kategorie=${food}`)).html;
+  assert.match(byFood, /Tankstelle/); // über die Position „Brötchen“
+  assert.match(byFood, /Supermarkt/);
+  assert.match(byFood, /Mobilität › Tanken · Lebensmittel/);
+  assert.match((await c.request('/monat/2026/2')).html, /class="cat-node"/);
 });

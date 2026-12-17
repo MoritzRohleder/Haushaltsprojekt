@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { setup, user, account } = require('./helpers');
+const { setup, user, account, expenseCategory } = require('./helpers');
 const tx = require('../src/services/transactions');
 const assets = require('../src/services/assets');
 const recurring = require('../src/services/recurring');
@@ -50,7 +50,7 @@ test('Beispiel Spec Kap. 4: A sieht einen Transfer, B nur eine Einnahme', async 
   assert.equal(ctxB.rows.length, 1);
   assert.equal(monthB.income, 50000);
   assert.equal(monthB.transfers.length, 0);
-  assert.deepEqual(monthB.incomeByCategory, [{ name: 'Überträge', sum: 50000 }]);
+  assert.deepEqual(monthB.incomeByCategory, [{ key: 'transfers', name: 'Überträge', sum: 50000, children: [] }]);
   assert.equal(ctxB.label(ctxB.rows[0]), 'Übertrag von Giro A');
   assert.equal(totals(ctxB).netWorth, 50000 + 50000);
 });
@@ -83,7 +83,7 @@ test('Transfer ändern und löschen betrifft beide Hälften (S-06)', async (t) =
 
 test('Buchungen werden geprüft', async (t) => {
   const h = await household(t);
-  const base = { type: 'expense', date: '2026-10-05', amount: '10', description: 'Test', account_id: h.giroA.id };
+  const base = { type: 'expense', category_id: await expenseCategory(h.repos), date: '2026-10-05', amount: '10', description: 'Test', account_id: h.giroA.id };
   await assert.rejects(tx.createBooking(h.repos, { userId: h.b.id }, base), ValidationError); // fremdes Konto
   await assert.rejects(tx.createBooking(h.repos, { userId: h.a.id }, { ...base, date: '2025-12-31' }), /Stichtag/);
   await assert.rejects(tx.createBooking(h.repos, { userId: h.a.id }, { ...base, amount: '0' }), /größer als 0/);
@@ -221,7 +221,7 @@ test('Kontrollrechnung Spec 6.5: Veränderung Konten = Saldo − In Anlagen gesp
 test('Regelmäßige Buchung: sofort und rückwirkend gebucht, dann täglich', async (t) => {
   const h = await household(t);
   const { recurring: rec } = await recurring.createFromForm(h.repos, h.a.id, {
-    type: 'expense', date: '2026-07-31', amount: '9,99', description: 'Streaming', account_id: h.giroA.id,
+    type: 'expense', category_id: await expenseCategory(h.repos), date: '2026-07-31', amount: '9,99', description: 'Streaming', account_id: h.giroA.id,
     recurring: '1', interval_count: '1', interval_unit: 'month', end_date: '',
   }, '2026-10-01');
   let rows = await h.repos.transactions.findAll({ recurring_id: rec.id });
@@ -273,7 +273,7 @@ test('Pausieren und Fortsetzen: keine Nachbuchung der Pause', async (t) => {
 test('Ungültige Rhythmus-Angaben speichern nichts', async (t) => {
   const h = await household(t);
   await assert.rejects(recurring.createFromForm(h.repos, h.a.id, {
-    type: 'expense', date: '2026-10-01', amount: '5', description: 'X', account_id: h.giroA.id,
+    type: 'expense', category_id: await expenseCategory(h.repos), date: '2026-10-01', amount: '5', description: 'X', account_id: h.giroA.id,
     recurring: '1', interval_count: '0', interval_unit: 'month',
   }), ValidationError);
   assert.equal((await h.repos.transactions.findAll()).length, 0);
@@ -283,7 +283,7 @@ test('Ungültige Rhythmus-Angaben speichern nichts', async (t) => {
 test('Regelmäßig am 20. des Monats bzw. jährlich am 01.10.', async (t) => {
   const h = await household(t);
   const { recurring: monthly } = await recurring.createFromForm(h.repos, h.a.id, {
-    type: 'expense', date: '2026-09-01', amount: '50', description: 'Verein', account_id: h.giroA.id,
+    type: 'expense', category_id: await expenseCategory(h.repos), date: '2026-09-01', amount: '50', description: 'Verein', account_id: h.giroA.id,
     recurring: '1', interval_count: '1', interval_unit: 'month', day_of_month: '20',
   }, '2026-10-25');
   assert.equal(recurring.describeInterval(monthly), 'jeden Monat am 20.');
@@ -291,7 +291,7 @@ test('Regelmäßig am 20. des Monats bzw. jährlich am 01.10.', async (t) => {
     ['2026-09-21', '2026-10-20']); // 20.09.2026 ist ein Sonntag
 
   const { recurring: yearly } = await recurring.createFromForm(h.repos, h.a.id, {
-    type: 'expense', date: '2026-01-01', amount: '120', description: 'Kfz-Versicherung', account_id: h.giroA.id,
+    type: 'expense', category_id: await expenseCategory(h.repos), date: '2026-01-01', amount: '120', description: 'Kfz-Versicherung', account_id: h.giroA.id,
     recurring: '1', interval_count: '1', interval_unit: 'year', day_of_month: '1', month_of_year: '10',
   }, '2026-10-25');
   assert.equal(recurring.describeInterval(yearly), 'jedes Jahr am 01.10.');
@@ -301,7 +301,7 @@ test('Regelmäßig am 20. des Monats bzw. jährlich am 01.10.', async (t) => {
 test('Ungültiger Tag/Monat wird abgelehnt', async (t) => {
   const h = await household(t);
   const base = {
-    type: 'expense', date: '2026-01-01', amount: '1', description: 'X', account_id: h.giroA.id,
+    type: 'expense', category_id: await expenseCategory(h.repos), date: '2026-01-01', amount: '1', description: 'X', account_id: h.giroA.id,
     recurring: '1', interval_count: '1',
   };
   await assert.rejects(recurring.createFromForm(h.repos, h.a.id, { ...base, interval_unit: 'year', day_of_month: '31', month_of_year: '4' }), /31\.04\./);
@@ -312,7 +312,7 @@ test('Ungültiger Tag/Monat wird abgelehnt', async (t) => {
 test('Rhythmus ändern gilt ab dem nächsten Termin – keine doppelte Buchung im Monat', async (t) => {
   const h = await household(t);
   const { recurring: rec } = await recurring.createFromForm(h.repos, h.a.id, {
-    type: 'expense', date: '2026-10-05', amount: '30', description: 'Handy', account_id: h.giroA.id,
+    type: 'expense', category_id: await expenseCategory(h.repos), date: '2026-10-05', amount: '30', description: 'Handy', account_id: h.giroA.id,
     recurring: '1', interval_count: '1', interval_unit: 'month', day_of_month: '5',
   }, '2026-10-10');
   await recurring.updateRecurring(h.repos, h.a.id, rec.id, {
@@ -327,7 +327,7 @@ test('Vorgemerkte Buchungen (Datum nach heute) zählen nicht zum aktuellen Stand
   const h = await household(t);
   const fund = await assets.createAsset(h.repos, h.a.id, { name: 'ETF', type: 'fund', owner_ids: [h.a.id], start_value: '1000' }, { today: '2026-10-01' });
   const before = (await loadContext(h.repos, h.a.id, { today: '2026-10-10' })).balance(h.giroA);
-  await tx.createBooking(h.repos, { userId: h.a.id }, { type: 'expense', date: '2026-11-15', amount: '300', description: 'Versicherung (einmalig)', account_id: h.giroA.id });
+  await tx.createBooking(h.repos, { userId: h.a.id }, { type: 'expense', category_id: await expenseCategory(h.repos), date: '2026-11-15', amount: '300', description: 'Versicherung (einmalig)', account_id: h.giroA.id });
   await tx.createTransfer(h.repos, { userId: h.a.id }, { date: '2026-10-20', amount: '100', description: 'Sonderzahlung', from: `account:${h.giroA.id}`, to: `asset:${fund.id}` });
 
   let ctx = await loadContext(h.repos, h.a.id, { today: '2026-10-10' });

@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { setup, user, account } = require('./helpers');
+const { setup, user, account, expenseCategory } = require('./helpers');
 const recurring = require('../src/services/recurring');
 const assets = require('../src/services/assets');
 const tx = require('../src/services/transactions');
@@ -83,7 +83,7 @@ test('Konto: alles, was abgeht, ist ein Minus – auch Transfers', async (t) => 
 
 test('Gegenkonto sieht den Transfer als Eingang; manuelle Buchung im Monat zählt mit', async (t) => {
   const h = await household(t);
-  await tx.createBooking(h.repos, { userId: h.a.id }, { type: 'expense', date: '2026-10-30', amount: '50', description: 'Vorgemerkt', account_id: h.joint.id });
+  await tx.createBooking(h.repos, { userId: h.a.id }, { type: 'expense', category_id: await expenseCategory(h.repos), date: '2026-10-30', amount: '50', description: 'Vorgemerkt', account_id: h.joint.id });
   const f = await h.forecast(h.joint);
   assert.deepEqual(f.rows.map((r) => [r.description, r.direction, r.account_cents]), [['Haushaltsgeld', 'in', 50000]]);
   assert.equal(f.summary.monthlyIn, 50000);

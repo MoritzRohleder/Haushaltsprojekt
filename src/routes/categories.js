@@ -4,6 +4,7 @@ const express = require('express');
 const categories = require('../services/categories');
 const preferences = require('../services/preferences');
 const { visibleCategories } = require('../services/visibility');
+const tree = require('../services/categoryTree');
 const { flash, backOr } = require('../middleware');
 const { handleForm } = require('./helpers');
 
@@ -11,12 +12,16 @@ module.exports = (repos) => {
   const router = express.Router();
 
   async function render(req, res, { errors = [], values = {} } = {}) {
-    const all = await visibleCategories(repos, req.session.user.id, { includeArchived: true, includeHidden: true });
+    const userId = req.session.user.id;
+    const all = await visibleCategories(repos, userId, { includeArchived: true, includeHidden: true });
+    // Mögliche Oberkategorien für Anlegen/Verschieben: alle nicht archivierten
+    const parents = await visibleCategories(repos, userId);
+    const allCategories = await repos.categories.findAll();
     res.render('categories', {
-      title: 'Kategorien', errors, values, kinds: categories.KINDS,
-      standard: all.filter((c) => c.owner_id === null && !c.archived),
-      own: all.filter((c) => c.owner_id === req.session.user.id),
-      shared: all.filter((c) => c.shared_by),
+      title: 'Kategorien', errors, values, kinds: categories.KINDS, all, parents, userId,
+      // Für das Verschieben: eine Kategorie darf nicht unter sich selbst oder ihre Unterkategorien
+      excluded: Object.fromEntries(all.filter((c) => c.owner_id === userId)
+        .map((c) => [c.id, [...tree.withDescendants(allCategories, c.id)]])),
     });
   }
 

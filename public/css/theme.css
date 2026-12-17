@@ -303,3 +303,59 @@ details.purchase > summary { font-weight: 600; }
 /* Picos Klickfläche über der ganzen Seite abschalten: sonst schließt der erste Klick auf „Filtern“
    nur das Menü. Schließen bei Klick daneben übernimmt app.js. */
 .multiselect details.dropdown[open] > summary::before { display: none; }
+
+/* Kategorienbaum: Einrückung je Ebene (keine Inline-Styles wegen CSP) */
+.category-tree td { padding-top: 0.35rem; padding-bottom: 0.35rem; }
+.category-tree tr.top td { font-weight: 600; border-top: 2px solid var(--pico-muted-border-color); }
+.depth-1 { padding-left: 1.6rem !important; }
+.depth-2 { padding-left: 3.0rem !important; }
+.depth-3 { padding-left: 4.4rem !important; }
+.depth-4 { padding-left: 5.8rem !important; }
+.depth-5 { padding-left: 7.2rem !important; }
+.depth-6 { padding-left: 8.6rem !important; }
+.depth-7 { padding-left: 10rem !important; }
+.depth-8 { padding-left: 11.4rem !important; }
+.depth-1::before, .depth-2::before, .depth-3::before, .depth-4::before, .depth-5::before, .depth-6::before, .depth-7::before, .depth-8::before { content: '› '; color: var(--pico-muted-color); }
+.actions-end { justify-content: flex-end; align-items: center; }
+details.inline-edit { margin: 0; }
+details.inline-edit > summary { padding: 0.1rem 0.5rem; font-size: 0.85em; }
+details.inline-edit[open] > form, details.inline-edit[open] > .actions { text-align: left; min-width: 16rem; }
+details.inline-edit > form label { font-weight: normal; }
+
+/* Ausgaben: Betrag aus Positionen, Positionstabelle mit Kategorie */
+.field-label { display: block; margin-bottom: calc(var(--pico-spacing) * 0.375); }
+.amount-output { display: block; font-size: 1.4em; font-weight: 700; padding: 0.35rem 0; }
+.items-table .item-name { min-width: 10rem; }
+.items-table .item-category { min-width: 13rem; }
+.items-table select.suggested { border-color: var(--hh-primary); }
+
+/* Summen je Kategorie als Baum (Monatsübersicht) */
+.category-bars .cat-row { display: grid; grid-template-columns: minmax(7rem, 1.2fr) 2fr auto; gap: 0.75rem; align-items: center; padding: 0.3rem 0; border-bottom: 1px solid var(--pico-muted-border-color); }
+.category-bars .cat-row .bar-svg { width: 100%; height: 12px; }
+.category-bars .cat-row .amount { white-space: nowrap; text-align: right; }
+.category-bars details.cat-node { margin: 0; }
+.category-bars details.cat-node > summary { list-style: none; cursor: pointer; }
+.category-bars details.cat-node > summary::-webkit-details-marker { display: none; }
+.category-bars details.cat-node > summary::after { display: none; }
+.category-bars details.cat-node > summary .cat-name::after { content: ' ▸'; color: var(--pico-muted-color); font-size: 0.8em; }
+.category-bars details.cat-node[open] > summary .cat-name::after { content: ' ▾'; }
+.category-bars .cat-row::before { content: none !important; }
+.category-bars .cat-row[class*="depth-"]:not(.depth-0) { font-size: 0.92em; }
+fieldset.items { min-width: 0; } /* sonst wächst das fieldset mit der Tabelle und die Seite wird zu breit */
+.category-bars .cat-name, .category-bars .amount { color: var(--pico-color); }
+
+/* Handy: Positionen als Karten untereinander statt als breite Tabelle */
+@media (max-width: 640px) {
+  .items-table thead { display: none; }
+  .items-table, .items-table tbody { display: block; }
+  .items-table tr[data-item-row] {
+    display: grid; grid-template-columns: 4.5rem 1fr auto auto; gap: 0.35rem 0.5rem; align-items: center;
+    padding: 0.6rem 0; border-bottom: 1px solid var(--pico-muted-border-color);
+  }
+  .items-table tr[data-item-row] > td { display: block; padding: 0; border: 0; }
+  .items-table tr[data-item-row] > td.item-name, .items-table tr[data-item-row] > td.item-category { grid-column: 1 / -1; }
+  .items-table tr[data-item-row] input, .items-table tr[data-item-row] select { margin-bottom: 0; }
+  .items-table .item-name, .items-table .item-category { min-width: 0; }
+  .items-table tr[data-item-row] > td.amount { text-align: right; }
+  fieldset.items .table-wrap { overflow-x: visible; }
+}

@@ -26,4 +26,9 @@ async function account(repos, name, ownerIds, extra = {}) {
   });
 }
 
-module.exports = { setup, user, account };
+/** ID einer Ausgaben-Kategorie (Standard: „Sonstige Ausgaben“) – jede Ausgabe braucht eine Kategorie. */
+async function expenseCategory(repos, name = 'Sonstige Ausgaben') {
+  return (await repos.categories.findAll({ kind: 'expense' })).find((c) => c.name === name).id;
+}
+
+module.exports = { setup, user, account, expenseCategory };

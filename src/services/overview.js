@@ -1,6 +1,7 @@
 'use strict';
 
 const { visibleAccounts, visibleAssets } = require('./visibility');
+const tree = require('./categoryTree');
 const { accountBalance, byDateThenCreated } = require('./balances');
 const { assetSummary, assetHistory } = require('./assets');
 const { monthRange, addMonths, parts, toIso, today: todayIso } = require('../utils/dates');
@@ -48,9 +49,33 @@ async function loadContext(repos, userId, { assetStaleMonths = 6, today = todayI
     return '';
   }
 
+  /**
+   * Aufteilung einer Buchung auf Kategorien (F-28a): Ausgaben nach ihren Positionen,
+   * Einnahmen auf ihre eine Kategorie, Transfers auf „Überträge“. Weicht die Summe der
+   * Positionen vom Betrag ab (ältere Daten), geht der Rest an die Kategorie der Buchung.
+   * Beträge mit Vorzeichen wie die Buchung.
+   */
+  function allocations(t) {
+    if (t.type === 'transfer') return [{ category_id: null, transfer: true, amount_cents: t.amount_cents }];
+    const items = (t.type === 'expense' && t.items) || [];
+    if (!items.some((i) => i.category_id)) return [{ category_id: t.category_id ?? null, amount_cents: t.amount_cents }];
+    const parts = items.map((i) => ({ category_id: i.category_id ?? t.category_id ?? null, amount_cents: -i.total_cents }));
+    const rest = t.amount_cents - parts.reduce((sum, p) => sum + p.amount_cents, 0);
+    if (rest) parts.push({ category_id: t.category_id ?? null, amount_cents: rest });
+    return parts;
+  }
+
+  /** Kategorien einer Buchung als Pfade, z. B. ['Lebensmittel', 'Drogerie & Haushalt › Putzmittel']. */
+  function categoryLabels(t) {
+    return [...new Set(allocations(t).map((a) => tree.pathText(categoriesById, a.category_id)))];
+  }
+
   /** Kurzer Text für die Spalte „Kategorie / Gegenseite“. */
   function label(t) {
-    if (t.type !== 'transfer') return categoriesById.get(t.category_id)?.name ?? 'Ohne Kategorie';
+    if (t.type !== 'transfer') {
+      const labels = categoryLabels(t);
+      return labels.length > 2 ? `${labels.slice(0, 2).join(' · ')} +${labels.length - 2}` : labels.join(' · ');
+    }
     const name = counterName(t);
     if (t.counter_asset_id) return t.amount_cents < 0 ? `Einzahlung → ${name}` : `Auszahlung ← ${name}`;
     if (classify(t) === 'transfer') return t.amount_cents < 0 ? `Transfer → ${name}` : `Transfer ← ${name}`;
@@ -76,7 +101,8 @@ async function loadContext(repos, userId, { assetStaleMonths = 6, today = todayI
   return {
     userId, accounts, assets, rows, values, transactions, assetStaleMonths,
     accountIds, assetIds, accountsById, assetsById, categoriesById,
-    classify, kindClass, label, categoryName, counterName,
+    classify, kindClass, label, categoryName, counterName, allocations, categoryLabels,
+    categoryPath: (id) => tree.pathText(categoriesById, id),
     today,
     /** Name des Nutzers, der die Buchung erfasst hat (bei automatischen: Ersteller der Vorlage). */
     createdBy: (t) => usernames.get(t.created_by) ?? null,
@@ -110,6 +136,48 @@ function sumBy(rows, keyFn) {
   const map = new Map();
   for (const r of rows) map.set(keyFn(r), (map.get(keyFn(r)) || 0) + r.amount_cents);
   return [...map.entries()].map(([name, sum]) => ({ name, sum })).sort((a, b) => Math.abs(b.sum) - Math.abs(a.sum));
+}
+
+/**
+ * Summen je Kategorie als Baum (Spec 6.5, F-52): Jede Kategorie enthält ihre eigenen
+ * Beträge plus die aller Unterkategorien. Knoten: { key, name, sum, children }, je Ebene
+ * nach Betrag sortiert. Transfers ohne sichtbare Gegenseite stehen unter „Überträge“.
+ */
+function categoryBreakdown(ctx, rows) {
+  const own = new Map(); // Kategorie-ID (oder Sonderschlüssel) → Summe
+  for (const t of rows) {
+    for (const a of ctx.allocations(t)) {
+      const key = a.transfer ? 'transfers' : a.category_id ?? 'none';
+      own.set(key, (own.get(key) || 0) + a.amount_cents);
+    }
+  }
+  const nodes = new Map();
+  const node = (key, name) => {
+    if (!nodes.has(key)) nodes.set(key, { key, name, sum: 0, children: [] });
+    return nodes.get(key);
+  };
+  const roots = new Set();
+  for (const [key, sum] of own) {
+    if (key === 'transfers' || key === 'none' || !ctx.categoriesById.has(key)) {
+      const n = node(key, key === 'transfers' ? 'Überträge' : 'Ohne Kategorie');
+      n.sum += sum;
+      roots.add(n);
+      continue;
+    }
+    // Summe auf die Kategorie und alle übergeordneten verteilen, Kette verknüpfen
+    const chain = tree.ancestry(ctx.categoriesById, key);
+    let parent = null;
+    for (const c of chain) {
+      const n = node(c.id, c.name);
+      n.sum += sum;
+      if (parent && !parent.children.includes(n)) parent.children.push(n);
+      if (!parent) roots.add(n);
+      parent = n;
+    }
+  }
+  const sortTree = (list) => list.sort((a, b) => Math.abs(b.sum) - Math.abs(a.sum) || a.name.localeCompare(b.name, 'de'))
+    .map((n) => ({ ...n, children: sortTree(n.children) }));
+  return sortTree([...roots]);
 }
 
 /** Monatsbilanz (Spec 6.5). */
@@ -156,8 +224,8 @@ function monthlySummary(ctx, year, month) {
   return {
     year, month, from, to, rows,
     income, expense, saldo: income + expense, savedInAssets,
-    incomeByCategory: sumBy(incomeRows, ctx.categoryName),
-    expenseByCategory: sumBy(expenseRows, ctx.categoryName),
+    incomeByCategory: categoryBreakdown(ctx, incomeRows),
+    expenseByCategory: categoryBreakdown(ctx, expenseRows),
     // Nur echte Ausgaben (keine Überträge); ohne Angabe gesammelt unter „Ohne Geschäft“
     expenseByMerchant: expenseRows.some((t) => t.merchant)
       ? sumBy(expenseRows.filter((t) => t.type === 'expense'), (t) => t.merchant || 'Ohne Geschäft')
@@ -201,4 +269,4 @@ function monthlySeries(ctx, count, today = todayIso()) {
   });
 }
 
-module.exports = { loadContext, totals, monthlySummary, netWorthAt, monthlySeries };
+module.exports = { loadContext, totals, monthlySummary, categoryBreakdown, netWorthAt, monthlySeries };

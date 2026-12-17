@@ -1,8 +1,14 @@
-<%# Eine Zeile der Artikelliste. Erwartet: item ({ name, qty, price }) %>
+<%# Eine Position einer Ausgabe. Erwartet: item ({ name, qty, price, category }), categories %>
 <tr data-item-row>
-  <td><input name="item_name" maxlength="80" placeholder="z. B. Milch" value="<%= item.name %>" aria-label="Artikel"></td>
+  <td class="item-name"><input name="item_name" maxlength="80" placeholder="z. B. Milch" value="<%= item.name %>" aria-label="Artikel / Position" list="article-names" autocomplete="off"></td>
+  <td class="item-category">
+    <select name="item_category" aria-label="Kategorie" data-item-category <%= item.category ? 'data-manual' : '' %>>
+      <option value="">Kategorie wählen …</option>
+      <% categories.forEach((c) => { %><option value="<%= c.id %>" <%= c.shopping ? 'data-shopping' : '' %> <%= item.category === c.id ? 'selected' : '' %>><%= c.label %><%= c.shopping ? ' 🛒' : '' %><%= c.shared_by ? ` (${c.shared_by})` : '' %></option><% }) %>
+    </select>
+  </td>
   <td class="qty"><input name="item_qty" inputmode="numeric" pattern="[0-9]*" value="<%= item.qty %>" aria-label="Menge"></td>
   <td class="price"><input name="item_price" inputmode="decimal" placeholder="0,00" value="<%= item.price %>" aria-label="Stückpreis in Euro"></td>
   <td class="amount" data-item-total></td>
-  <td><button type="button" class="secondary outline small" data-remove-item aria-label="Artikel entfernen">✕</button></td>
+  <td><button type="button" class="secondary outline small" data-remove-item aria-label="Position entfernen">✕</button></td>
 </tr>

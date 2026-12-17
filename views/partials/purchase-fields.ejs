@@ -1,9 +1,7 @@
-<%# Kassenzettel und Artikel einer Ausgabe. Erwartet: values, editing %>
-<% const names = [].concat(values.item_name ?? []); const qtys = [].concat(values.item_qty ?? []); const prices = [].concat(values.item_price ?? []); %>
-<% const rows = names.map((n, i) => ({ name: n, qty: qtys[i] ?? '1', price: prices[i] ?? '' })).filter((r) => r.name || r.price); %>
+<%# Kassenzettel einer Ausgabe. Erwartet: values, editing %>
 <% const receipt = editing && editing.receipt; %>
-<details class="purchase" <%= rows.length || receipt ? 'open' : '' %>>
-  <summary>Kassenzettel und Artikel <span class="muted">(optional)</span></summary>
+<details class="purchase" <%= receipt ? 'open' : '' %>>
+  <summary>Kassenzettel <span class="muted">(optional)</span></summary>
 
   <label>Kassenzettel (Foto oder PDF, höchstens 15 MB)
     <input type="file" name="receipt" accept="image/*,application/pdf">
@@ -23,23 +21,4 @@
     </div>
   <% } %>
 
-  <fieldset class="items" data-items>
-    <legend>Artikel</legend>
-    <div class="table-wrap">
-      <table class="items-table">
-        <thead><tr><th>Artikel</th><th>Menge</th><th>Stückpreis €</th><th class="amount">Summe</th><th></th></tr></thead>
-        <tbody data-items-body>
-          <% rows.forEach((item) => { %><%- include('item-row', { item }) %><% }) %>
-          <%- include('item-row', { item: { name: '', qty: '1', price: '' } }) %>
-        </tbody>
-      </table>
-    </div>
-    <template data-item-template><%- include('item-row', { item: { name: '', qty: '1', price: '' } }) %></template>
-    <div class="actions">
-      <button type="button" class="secondary outline small" data-add-item>+ Artikel</button>
-      <span class="muted" data-items-sum></span>
-      <span class="warning" data-items-diff></span>
-    </div>
-    <small class="muted">Rabatt oder Pfand als eigene Zeile mit negativem Preis (z. B. -0,25). Der Betrag oben wird nicht automatisch geändert.</small>
-  </fieldset>
 </details>

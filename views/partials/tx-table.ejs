@@ -23,7 +23,7 @@
         <%= t.description %>
         <% if (t.recurring_id) { %> <span class="badge muted" title="<%= t.recurring_changed ? 'aus regelmäßiger Buchung, einzeln geändert' : 'aus regelmäßiger Buchung' %>">↻<%= t.recurring_changed ? ' ✎' : '' %></span><% } %>
         <% if (t.receipt) { %> <a href="/buchungen/<%= t.id %>/beleg" target="_blank" rel="noopener" class="badge muted" title="Kassenzettel ansehen">🧾</a><% } %>
-        <% if (t.items && t.items.length) { %> <span class="badge muted" title="<%= t.items.map((i) => i.name).join(', ') %>"><%= t.items.length %> Artikel</span><% } %>
+        <% if (t.items && t.items.length > 1) { %> <span class="badge muted" title="<%= t.items.map((i) => i.name).join(', ') %>"><%= t.items.length %> Artikel</span><% } %>
         <% if (t.merchant) { %><br><small class="muted">🛒 <%= t.merchant %></small><% } %>
         <% if (t.note) { %><br><small class="muted"><%= t.note %></small><% } %>
         <% if (ctx.showCreator(t)) { %><br><small class="muted creator" title="erfasst von <%= ctx.createdBy(t) %>">👤 <%= ctx.createdBy(t) %></small><% } %>

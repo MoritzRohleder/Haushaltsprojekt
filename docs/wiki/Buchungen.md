@@ -5,13 +5,14 @@ Die Knöpfe **+ Einnahme**, **+ Ausgabe** und **⇄ Transfer** findest du in der
 | Feld | Bedeutung |
 |------|-----------|
 | Datum | Buchungsdatum (vorbelegt mit heute; ein Datum in der Zukunft macht die Buchung zur [vorgemerkten Buchung](#vorgemerkte-buchungen)) |
-| Betrag in € | immer positiv eingeben |
+| Betrag in € | bei **Einnahmen**: immer positiv eingeben. Bei **Ausgaben** wird der Betrag aus den Positionen berechnet |
 | Konto | eines deiner Konten (zuletzt verwendetes ist vorausgewählt) |
-| Kategorie | passend zur Art; optional. Kategorien mit 🛒 sind [Einkaufs-Kategorien](Kategorien#einkaufs-kategorien) |
-| Geschäft | nur bei Ausgaben: wo eingekauft wurde, z. B. „Edeka“, „Hagebaumarkt“, „C&A“. **Pflicht bei 🛒-Kategorien**, sonst optional |
+| Kategorie | nur bei Einnahmen, Pflicht. Ausgaben haben ihre Kategorien [je Position](#positionen-und-kategorien) |
+| Geschäft | nur bei Ausgaben: wo eingekauft wurde, z. B. „Edeka“, „Hagebaumarkt“, „C&A“. **Pflicht, sobald eine Position eine 🛒-Kategorie hat** ([Einkaufs-Kategorien](Kategorien#einkaufs-kategorien)), sonst optional |
 | Beschreibung | kurzer Text, z. B. „Wocheneinkauf“ |
 | Notiz | optional |
-| Kassenzettel und Artikel | nur bei Ausgaben, optional – siehe unten |
+| Positionen | nur bei Ausgaben, mindestens eine – siehe [unten](#positionen-und-kategorien) |
+| Kassenzettel | nur bei Ausgaben, optional – siehe unten |
 | Regelmäßig | siehe [Regelmäßige Buchungen](Regelmäßige-Buchungen) |
 
 Beim Tippen ins Feld **Geschäft** schlägt Haushalt die Geschäfte vor, die du schon einmal eingetragen hast – so bleibt die Schreibweise einheitlich und die Auswertung nach Geschäft stimmt.
@@ -19,32 +20,36 @@ Beim Tippen ins Feld **Geschäft** schlägt Haushalt die Geschäfte vor, die du 
 - **Speichern** speichert und öffnet die Ansicht des betroffenen Kontos – bei einem Transfer die des Kontos, von dem das Geld abgeht.
 - **Speichern & weitere erfassen** speichert und öffnet sofort ein leeres Formular – praktisch zum Nachtragen mehrerer Belege.
 
-## Kassenzettel und Artikel
+## Positionen und Kategorien
 
-Unter **Kassenzettel und Artikel** (aufklappen) kannst du zu einer Ausgabe festhalten, was genau gekauft wurde. Beides ist optional und lässt sich kombinieren.
+Eine Ausgabe besteht aus einer oder mehreren **Positionen**. Jede Position hat eine **Kategorie** – so verteilt sich ein Einkauf auf mehrere Kategorien, z. B. Lebensmittel und Drogerie bei einem Supermarkt-Einkauf. Der **Betrag** der Ausgabe ist die Summe der Positionen und wird beim Tippen angezeigt.
 
-**Kassenzettel**
+| Spalte | Bedeutung |
+|--------|-----------|
+| Artikel / Position | Name, z. B. „Milch 1,5 %“. Bei nur **einer** Position darf er leer bleiben – dann heißt sie wie die Beschreibung |
+| Kategorie | Pflicht. Unterkategorien stehen mit ihrem Pfad da, z. B. „Mobilität › Auto › Tanken“ |
+| Menge | Stückzahl als ganze Zahl, z. B. `2` (leer = 1) |
+| Stückpreis € | Preis pro Stück |
+| Summe | wird berechnet: Menge × Stückpreis |
+
+- **Einfache Ausgabe** (z. B. Miete): eine Position mit Kategorie und Preis – fertig.
+- **Einkauf mit mehreren Kategorien**: je Kategorie eine Position. Du musst nicht jeden Artikel einzeln erfassen – „Lebensmittel 18,40 €“ und „Drogerie 5,07 €“ als zwei Positionen genügen.
+- Mit **+ Position** fügst du eine Zeile hinzu, mit **✕** entfernst du sie.
+- **Pfand oder Rabatt** trägst du als eigene Zeile mit negativem Preis ein, z. B. „Pfand“ mit `-0,25`.
+- **Haushalt merkt sich die Kategorie jedes Artikels.** Hast du „Klopapier“ einmal „Drogerie“ zugeordnet, ist bei der nächsten Eingabe von „Klopapier“ die Kategorie schon vorausgewählt. Änderst du sie, gilt ab dann die neue. Das Gedächtnis gilt für alle Ausgaben, die du siehst – also auch für das, was andere Inhaber auf gemeinsamen Konten eingetragen haben. Beim Tippen schlägt Haushalt bekannte Artikelnamen vor.
+- In Listen steht bei einer Ausgabe mit mehreren Kategorien jede Kategorie, z. B. „Lebensmittel · Haushalt › Drogerie“. In der Monatsübersicht und beim Filtern zählt jede Position zu ihrer Kategorie.
+- Wie oft du einen Artikel gekauft hast und zu welchem Preis, siehst du in der [Auswertung](Übersicht-und-Auswertung#artikel).
+
+## Kassenzettel
+
+Unter **Kassenzettel** (aufklappen) kannst du ein Foto oder PDF des Belegs anhängen – optional.
 
 - Ein Foto (JPG, PNG, WebP, HEIC) oder ein PDF, höchstens 15 MB. Auf dem Handy kannst du direkt die Kamera wählen.
 - In der Buchungsliste zeigt **🧾** an, dass ein Kassenzettel vorhanden ist – ein Klick öffnet ihn.
 - Beim Bearbeiten ersetzt eine neue Datei den bisherigen Kassenzettel; mit **Kassenzettel entfernen** löschst du ihn.
 - Kassenzettel sehen nur die Inhaber des Kontos. Sie werden mit der Buchung gelöscht.
 
-**Artikel**
-
-| Spalte | Bedeutung |
-|--------|-----------|
-| Artikel | Name, z. B. „Milch 1,5 %“ |
-| Menge | Stückzahl als ganze Zahl, z. B. `2` (leer = 1) |
-| Stückpreis € | Preis pro Stück |
-| Summe | wird berechnet: Menge × Stückpreis |
-
-- Mit **+ Artikel** fügst du eine Zeile hinzu, mit **✕** entfernst du sie.
-- **Pfand oder Rabatt** trägst du als eigene Zeile mit negativem Preis ein, z. B. „Pfand“ mit `-0,25`.
-- Der **Betrag** der Ausgabe wird nicht automatisch geändert. Weicht die Summe der Artikel davon ab, zeigt Haushalt einen Hinweis – praktisch zum Kontrollieren.
-- Wie oft du einen Artikel gekauft hast und zu welchem Preis, siehst du in der [Auswertung](Übersicht-und-Auswertung#artikel).
-
-Bei **regelmäßigen** Buchungen gibt es keine Kassenzettel und Artikel, weil sie zu einem einzelnen Einkauf gehören. Das Geschäft wird dagegen übernommen.
+Bei **regelmäßigen** Ausgaben werden Positionen und Geschäft übernommen; einen Kassenzettel gibt es dort nicht, weil er zu einem einzelnen Einkauf gehört.
 
 ## Vorgemerkte Buchungen
 

@@ -28,6 +28,8 @@ Jede Person sieht nur ihre eigenen Konten und Anlagen. Weil Gemeinschaftskonten 
 
 Darunter findest du die Aufteilung **nach Kategorie** (als Balken), **Ausgaben nach Geschäft** (sobald du Geschäfte erfasst hast), **nach Konto** und alle Buchungen des Monats.
 
+Die Aufteilung nach Kategorie zeigt zuerst die Hauptkategorien; jede enthält die Beträge ihrer [Unterkategorien](Kategorien#unterkategorien). Ein Klick auf eine Kategorie mit ▸ klappt sie auf. Ausgaben zählen über ihre Positionen – ein Einkauf mit Lebensmitteln und Drogerieartikeln verteilt sich also auf beide Kategorien.
+
 ## Auswertung
 
 **Auswertung** zeigt die letzten **6, 12 oder 24 Monate**:
@@ -40,7 +42,7 @@ Fährst du mit der Maus über eine Säule oder einen Punkt im Diagramm, siehst d
 
 ## Artikel
 
-Hast du bei Ausgaben [Artikel](Buchungen#kassenzettel-und-artikel) eingetragen, zeigt die Auswertung im Bereich **Artikel** für den gewählten Zeitraum:
+Hast du bei Ausgaben [Artikel](Buchungen#positionen-und-kategorien) eingetragen, zeigt die Auswertung im Bereich **Artikel** für den gewählten Zeitraum:
 
 | Spalte | Bedeutung |
 |--------|-----------|

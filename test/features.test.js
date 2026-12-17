@@ -123,7 +123,7 @@ test('Kategorien werden mit Mitinhabern geteilt, ändern darf nur der Ersteller'
 
   // anna darf sie verwenden, carla nicht
   const booking = await tx.createBooking(env.repos, { userId: a.id }, { type: 'expense', date: '2026-02-01', amount: '30', description: 'Futter', account_id: joint.id, category_id: dog.id });
-  assert.equal(booking.category_id, dog.id);
+  assert.equal(booking.items[0].category_id, dog.id);
   const carlaAcc = (await env.repos.accounts.findAll()).find((x) => x.name === 'Carlas Konto');
   await assert.rejects(tx.createBooking(env.repos, { userId: c.id }, { type: 'expense', date: '2026-02-01', amount: '1', description: 'x', account_id: carlaAcc.id, category_id: dog.id }), /Kategorie ist ungültig/);
   // Ändern nur durch ben

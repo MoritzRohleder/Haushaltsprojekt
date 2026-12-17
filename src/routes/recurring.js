@@ -4,6 +4,8 @@ const express = require('express');
 const recurring = require('../services/recurring');
 const recurringOverview = require('../services/recurringOverview');
 const { loadContext } = require('../services/overview');
+const { visibleCategories } = require('../services/visibility');
+const { articleSuggestions } = require('../services/articleMemory');
 const { flash, backOr } = require('../middleware');
 const { centsToInput } = require('../utils/money');
 const { MONTH_NAMES } = require('../utils/dates');
@@ -39,12 +41,32 @@ module.exports = (repos) => {
       .sort((a, b) => b.date.localeCompare(a.date));
   }
 
+  /** Positionen einer Ausgaben-Vorlage als Formularwerte; ältere Vorlagen: eine Position. */
+  function positionValues(rec) {
+    if (rec.type !== 'expense') return {};
+    const items = rec.items?.length ? rec.items : [{
+      name: rec.description, quantity: 1, unit_price_cents: rec.amount_cents, category_id: rec.category_id,
+    }];
+    return {
+      item_name: items.map((i) => i.name),
+      item_qty: items.map((i) => String(i.quantity)),
+      item_price: items.map((i) => centsToInput(i.unit_price_cents)),
+      item_category: items.map((i) => i.category_id || ''),
+    };
+  }
+
   async function renderForm(req, res, { rec, values, errors = [] }) {
     const ctx = await loadContext(repos, req.session.user.id, contextOptions(req));
+    const categories = rec.type === 'expense'
+      ? await visibleCategories(repos, req.session.user.id, { kind: 'expense', includeHidden: true })
+      : [];
     res.render('recurring/form', {
       title: 'Regelmäßige Buchung bearbeiten', rec: recurringOverview.describe(ctx, rec), values, errors,
       unitLabels: recurring.UNIT_LABELS, monthNames: MONTH_NAMES,
-      booked: bookedRows(ctx, rec), ctx,
+      booked: bookedRows(ctx, rec), ctx, categories,
+      articleMemory: rec.type === 'expense'
+        ? await articleSuggestions(repos, req.session.user.id, new Set(categories.map((c) => c.id)))
+        : { map: {}, names: [] },
       selfUrl: `/wiederkehrend/${rec.id}/bearbeiten${req.back ? `?zurueck=${encodeURIComponent(req.back)}` : ''}`,
     });
   }
@@ -56,6 +78,7 @@ module.exports = (repos) => {
       values: {
         ...rec, amount: centsToInput(rec.amount_cents), end_date: rec.end_date || '', start_date: rec.start_date,
         day_of_month: rec.day_of_month ?? '', month_of_year: rec.month_of_year ?? '',
+        ...positionValues(rec),
       },
     });
   });

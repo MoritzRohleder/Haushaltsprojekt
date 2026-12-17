@@ -1,0 +1,33 @@
+<%#
+  Positionen einer Ausgabe (F-28a): jede mit Kategorie; der Betrag ist ihre Summe.
+  Erwartet: values (item_name, item_qty, item_price, item_category), categories, articleMemory ({ map, names })
+%>
+<%
+  const names = [].concat(values.item_name ?? []);
+  const qtys = [].concat(values.item_qty ?? []);
+  const prices = [].concat(values.item_price ?? []);
+  const cats = [].concat(values.item_category ?? []);
+  const rows = names.map((n, i) => ({ name: n, qty: qtys[i] ?? '1', price: prices[i] ?? '', category: cats[i] ?? '' }))
+    .filter((r) => r.name || r.price || r.category);
+  const empty = { name: '', qty: '1', price: '', category: '' };
+%>
+<fieldset class="items" data-items>
+  <legend>Positionen</legend>
+  <small class="muted">Jede Position braucht eine Kategorie – so kann ein Einkauf auf mehrere Kategorien verteilt werden. Bei nur einer Position genügt die Kategorie, der Name ist dann die Beschreibung. Bekannte Artikel bekommen ihre zuletzt verwendete Kategorie automatisch.</small>
+  <div class="table-wrap">
+    <table class="items-table">
+      <thead><tr><th>Artikel / Position</th><th>Kategorie</th><th>Menge</th><th>Stückpreis €</th><th class="amount">Summe</th><th></th></tr></thead>
+      <tbody data-items-body>
+        <% (rows.length ? rows : [empty]).forEach((item) => { %><%- include('item-row', { item, categories }) %><% }) %>
+      </tbody>
+    </table>
+  </div>
+  <template data-item-template><%- include('item-row', { item: empty, categories }) %></template>
+  <div class="actions">
+    <button type="button" class="secondary outline small" data-add-item>+ Position</button>
+    <strong data-items-sum></strong>
+  </div>
+  <small class="muted">Rabatt oder Pfand als eigene Zeile mit negativem Preis (z. B. -0,25).</small>
+  <datalist id="article-names"><% articleMemory.names.forEach((n) => { %><option value="<%= n %>"></option><% }) %></datalist>
+  <script type="application/json" data-article-memory><%- JSON.stringify(articleMemory.map).replace(/</g, '\\u003c') %></script>
+</fieldset>

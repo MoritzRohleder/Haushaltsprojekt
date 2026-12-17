@@ -5,7 +5,7 @@ const { contextOptions } = require('./helpers');
 const { loadContext, monthlySummary } = require('../services/overview');
 const { parts, today, addMonths, toIso } = require('../utils/dates');
 const { NotFoundError } = require('../utils/errors');
-const { barList } = require('../utils/charts');
+const { barList, barTree } = require('../utils/charts');
 
 module.exports = (repos) => {
   const router = express.Router();
@@ -31,8 +31,8 @@ module.exports = (repos) => {
       title: 'Monatsübersicht',
       ctx,
       summary,
-      incomeBars: bars(summary.incomeByCategory),
-      expenseBars: bars(summary.expenseByCategory),
+      incomeTree: barTree(summary.incomeByCategory),
+      expenseTree: barTree(summary.expenseByCategory),
       merchantBars: bars(summary.expenseByMerchant),
       monthParam: `${year}-${String(month).padStart(2, '0')}`,
       prevUrl: `/monat/${prev.year}/${prev.month}`,

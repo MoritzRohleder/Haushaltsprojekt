@@ -139,4 +139,17 @@ function horizontalBar(w) {
 
 const round = (n) => Math.round(n * 10) / 10;
 
-module.exports = { niceTicks, lineChart, columnChart, barList, axisLabel };
+/**
+ * Balken für einen Kategorienbaum: Breite relativ zum größten Betrag der obersten Ebene,
+ * damit Unterkategorien im selben Maßstab erscheinen.
+ */
+function barTree(nodes, { width = 320 } = {}) {
+  const max = Math.max(...nodes.map((n) => Math.abs(n.sum)), 1);
+  const decorate = (list) => list.map((n) => {
+    const w = Math.max(round((Math.abs(n.sum) / max) * width), 2);
+    return { ...n, path: horizontalBar(w), children: decorate(n.children || []) };
+  });
+  return decorate(nodes);
+}
+
+module.exports = { niceTicks, lineChart, columnChart, barList, barTree, axisLabel };

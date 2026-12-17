@@ -81,35 +81,30 @@ function parseQty(text) {
   return /^\d{1,6}$/.test(t) && Number(t) > 0 ? Number(t) : null;
 }
 
-document.querySelectorAll('[data-category-select]').forEach((select) => {
-  const field = select.form.querySelector('[data-merchant-field]');
-  if (!field) return;
-  const input = field.querySelector('input');
-  const hint = field.querySelector('[data-merchant-hint]');
-  const update = () => {
-    const shopping = select.selectedOptions[0]?.hasAttribute('data-shopping');
-    input.required = Boolean(shopping);
-    hint.textContent = shopping ? '(Pflicht bei dieser Kategorie)' : '(optional)';
-  };
-  select.addEventListener('change', update);
-  update();
-});
-
+// Positionen einer Ausgabe: Summe = Betrag, Geschäft Pflicht bei 🛒-Kategorien,
+// Kategorie aus dem Gedächtnis „Artikel → Kategorie“ vorausfüllen
 document.querySelectorAll('[data-items]').forEach((box) => {
   const form = box.closest('form');
   const body = box.querySelector('[data-items-body]');
   const template = box.querySelector('[data-item-template]');
   const sumOut = box.querySelector('[data-items-sum]');
-  const diffOut = box.querySelector('[data-items-diff]');
-  const amountInput = form.querySelector('input[name=amount]');
+  const amountOut = form.querySelector('[data-amount-output]');
+  const merchantField = form.querySelector('[data-merchant-field]');
+  const memoryEl = box.querySelector('[data-article-memory]');
+  let memory = {};
+  try { memory = JSON.parse(memoryEl?.textContent || '{}'); } catch { memory = {}; }
+  const normalize = (name) => String(name).trim().toLowerCase().replace(/\s+/g, ' ');
 
   const recalc = () => {
     let sum = 0;
     let count = 0;
+    let shopping = false;
     body.querySelectorAll('[data-item-row]').forEach((row) => {
       const qty = parseQty(row.querySelector('[name=item_qty]').value);
       const price = parseEuro(row.querySelector('[name=item_price]').value);
       const out = row.querySelector('[data-item-total]');
+      const select = row.querySelector('[data-item-category]');
+      if (select.selectedOptions[0]?.hasAttribute('data-shopping')) shopping = true;
       if (qty !== null && price !== null) {
         const total = Math.round(qty * price);
         out.textContent = euro.format(total / 100);
@@ -119,11 +114,24 @@ document.querySelectorAll('[data-items]').forEach((box) => {
         out.textContent = '';
       }
     });
-    sumOut.textContent = count ? `Summe der Artikel: ${euro.format(sum / 100)}` : '';
-    const amount = parseEuro(amountInput.value);
-    diffOut.textContent = count && amount !== null && amount !== sum
-      ? `⚠ weicht vom Betrag (${euro.format(amount / 100)}) um ${euro.format((sum - amount) / 100)} ab`
-      : '';
+    const text = count ? euro.format(sum / 100) : '–';
+    sumOut.textContent = count > 1 ? `Summe: ${text}` : '';
+    if (amountOut) amountOut.textContent = text;
+    if (merchantField) {
+      merchantField.querySelector('input').required = shopping;
+      merchantField.querySelector('[data-merchant-hint]').textContent = shopping ? '(Pflicht – eine Position ist ein Einkauf 🛒)' : '(optional)';
+    }
+  };
+
+  // Kategorie vorschlagen, solange sie nicht von Hand gewählt wurde
+  const suggest = (row) => {
+    const select = row.querySelector('[data-item-category]');
+    if (select.hasAttribute('data-manual')) return;
+    const id = memory[normalize(row.querySelector('[name=item_name]').value)];
+    if (id && select.querySelector(`option[value="${CSS.escape(id)}"]`)) {
+      select.value = id;
+      select.classList.add('suggested');
+    }
   };
 
   box.querySelector('[data-add-item]').addEventListener('click', () => {
@@ -136,11 +144,25 @@ document.querySelectorAll('[data-items]').forEach((box) => {
     if (!button) return;
     const row = button.closest('[data-item-row]');
     if (body.querySelectorAll('[data-item-row]').length > 1) row.remove();
-    else row.querySelectorAll('input').forEach((i) => { i.value = i.name === 'item_qty' ? '1' : ''; });
+    else {
+      row.querySelectorAll('input').forEach((i) => { i.value = i.name === 'item_qty' ? '1' : ''; });
+      const select = row.querySelector('select');
+      select.value = '';
+      select.removeAttribute('data-manual');
+    }
     recalc();
   });
-  body.addEventListener('input', recalc);
-  amountInput.addEventListener('input', recalc);
+  body.addEventListener('input', (event) => {
+    if (event.target.name === 'item_name') suggest(event.target.closest('[data-item-row]'));
+    recalc();
+  });
+  body.addEventListener('change', (event) => {
+    if (event.target.matches('[data-item-category]')) {
+      event.target.toggleAttribute('data-manual', Boolean(event.target.value));
+      event.target.classList.remove('suggested');
+    }
+    recalc();
+  });
   recalc();
 });
 

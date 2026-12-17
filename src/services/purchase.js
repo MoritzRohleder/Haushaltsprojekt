@@ -24,32 +24,47 @@ function parseQuantity(text) {
 }
 
 /**
- * Artikelliste aus dem Formular lesen. Leere Zeilen werden ignoriert.
- * Stückpreise dürfen negativ sein (Rabatt, Pfandbon).
+ * Positionen (Artikel) aus dem Formular lesen (F-28a). Jede Position hat eine Kategorie;
+ * die Kategorien der Positionen sind die Kategorien der Ausgabe. Leere Zeilen werden
+ * ignoriert. Stückpreise dürfen negativ sein (Rabatt, Pfandbon).
+ *
+ * - `categories`: erlaubte Kategorien (Map id → Kategorie). Fehlt sie, wird nicht geprüft.
+ * - `suggest(name)`: zuletzt verwendete Kategorie für einen Artikelnamen (Gedächtnis);
+ *   füllt eine leere Kategorie auf.
+ * Ein fehlender Name ist erlaubt – der Aufrufer setzt dann die Beschreibung ein.
  */
-function readItems(input, errors) {
+function readItems(input, errors, { categories = null, suggest = null } = {}) {
   const names = asList(input.item_name);
   const quantities = asList(input.item_qty);
   const prices = asList(input.item_price);
-  const rows = Math.max(names.length, quantities.length, prices.length);
+  const cats = asList(input.item_category);
+  const rows = Math.max(names.length, quantities.length, prices.length, cats.length);
   const items = [];
   for (let i = 0; i < rows; i++) {
     const name = String(names[i] ?? '').trim();
     const qtyText = String(quantities[i] ?? '').trim();
     const priceText = String(prices[i] ?? '').trim();
-    if (!name && !priceText && (!qtyText || qtyText === '1')) continue;
-    const label = `Artikel ${items.length + 1}`;
-    if (!name) errors.push(`${label}: Name fehlt.`);
+    const catText = String(cats[i] ?? '').trim();
+    if (!name && !priceText && !catText && (!qtyText || qtyText === '1')) continue;
+    const label = name ? `„${name}“` : `Position ${items.length + 1}`;
     if (name.length > 80) errors.push(`${label}: Name darf höchstens 80 Zeichen lang sein.`);
     const quantity = parseQuantity(qtyText);
     if (quantity === null) errors.push(`${label}: Menge muss eine ganze Zahl ab 1 sein (z. B. 2).`);
     const unit = parseEuro(priceText);
     if (unit === null) errors.push(`${label}: Stückpreis ist kein gültiger Betrag.`);
-    if (quantity !== null && unit !== null) {
-      items.push({ name, quantity, unit_price_cents: unit, total_cents: Math.round(quantity * unit) });
-    } else {
-      items.push({ name, quantity: quantity ?? 1, unit_price_cents: unit ?? 0, total_cents: 0 });
+    const category_id = catText || (name && suggest ? suggest(name) : null) || null;
+    if (categories) {
+      if (!category_id) errors.push(`${label}: Bitte eine Kategorie wählen.`);
+      else if (!categories.has(category_id)) errors.push(`${label}: Kategorie ist ungültig.`);
     }
+    const ok = quantity !== null && unit !== null;
+    items.push({
+      name,
+      quantity: quantity ?? 1,
+      unit_price_cents: unit ?? 0,
+      total_cents: ok ? Math.round(quantity * unit) : 0,
+      category_id,
+    });
   }
   if (items.length > MAX_ITEMS) errors.push(`Höchstens ${MAX_ITEMS} Artikel pro Buchung.`);
   return items;
@@ -57,11 +72,15 @@ function readItems(input, errors) {
 
 const itemsTotal = (items) => (items || []).reduce((sum, i) => sum + i.total_cents, 0);
 
-/** Geschäft lesen; Pflicht, wenn die Kategorie als „Einkauf“ markiert ist (außer bei Automatik). */
-function readMerchant(input, category, actor, errors) {
+/**
+ * Geschäft lesen; Pflicht, wenn eine Position eine „Einkauf“-Kategorie hat (geerbt von
+ * Oberkategorien) – außer bei automatisch erzeugten Buchungen. `shopping` ist die erste
+ * solche Kategorie (für die Meldung) oder null.
+ */
+function readMerchant(input, shopping, actor, errors) {
   const merchant = v.text(input.merchant, { label: 'Geschäft', max: 80 }, errors).replace(/\s+/g, ' ');
-  if (!merchant && category?.merchant_required && !actor.system) {
-    errors.push(`Bitte das Geschäft angeben – bei der Kategorie „${category.name}“ ist es Pflicht.`);
+  if (!merchant && shopping && !actor.system) {
+    errors.push(`Bitte das Geschäft angeben – bei der Kategorie „${shopping.name}“ ist es Pflicht.`);
   }
   return merchant;
 }

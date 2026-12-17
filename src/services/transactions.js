@@ -3,8 +3,10 @@
 const { randomUUID } = require('node:crypto');
 const v = require('../utils/validate');
 const { ValidationError } = require('../utils/errors');
-const { isOwner, getVisibleTransaction, canUseCategory } = require('./visibility');
+const { isOwner, getVisibleTransaction, canUseCategory, visibleCategories } = require('./visibility');
 const purchase = require('./purchase');
+const tree = require('./categoryTree');
+const { articleSuggestions } = require('./articleMemory');
 
 /**
  * Buchungen anlegen, ändern, löschen (Spec 5.2 „Buchung“).
@@ -57,13 +59,47 @@ async function checkCategory(repos, categoryId, kind, actor, errors, { keepId = 
 }
 
 /**
- * Einkaufsdetails einer Ausgabe: Geschäft (Pflicht bei „Einkauf“-Kategorien),
- * Artikel und ein neu hochgeladener Kassenzettel (input.receiptUpload).
+ * Ausgaben-Kategorien, die verwendet werden dürfen (Map id → Kategorie): sichtbare,
+ * nicht archivierte (auch für sich ausgeblendete) – plus `keepIds`, die bisherigen einer
+ * Buchung, die beim Bearbeiten immer gültig bleiben. Automatik darf alle.
  */
-function readPurchase(input, category, actor, errors) {
+async function expenseCategories(repos, actor, keepIds = []) {
+  const all = await repos.categories.findAll({ kind: 'expense' });
+  if (actor.system) return new Map(all.map((c) => [c.id, c]));
+  const usable = await visibleCategories(repos, actor.userId, { kind: 'expense', includeHidden: true });
+  const map = new Map(usable.map((c) => [c.id, c]));
+  for (const c of all) if (keepIds.includes(c.id)) map.set(c.id, c);
+  return map;
+}
+
+/**
+ * Positionen und Einkaufsdetails einer Ausgabe (F-28, F-28a): Jede Position hat eine
+ * Kategorie, der Betrag der Ausgabe ist die Summe der Positionen. Eine einzelne
+ * Position ohne Namen heißt wie die Beschreibung. Das Geschäft ist Pflicht, sobald eine
+ * Position eine „Einkauf“-Kategorie (auch geerbt) hat. Dazu ein neu hochgeladener
+ * Kassenzettel (input.receiptUpload).
+ */
+async function readExpense(repos, input, actor, errors, { description = '', keepIds = [] } = {}) {
+  const categories = await expenseCategories(repos, actor, keepIds);
+  const memory = actor.system ? null : await articleSuggestions(repos, actor.userId, new Set(categories.keys()));
+  // Kurzform ohne Positionen (Betrag + Kategorie, z. B. aus älteren Vorlagen): eine Position
+  const hasRows = purchase.asList(input.item_name).concat(purchase.asList(input.item_price)).some((x) => String(x).trim());
+  const source = hasRows || input.amount === undefined ? input : {
+    item_name: [description], item_qty: ['1'], item_price: [input.amount], item_category: [input.category_id || ''],
+  };
+  const items = purchase.readItems(source, errors, { categories, suggest: memory?.suggest });
+  if (!items.length) errors.push('Bitte mindestens eine Position mit Kategorie und Preis angeben.');
+  if (items.length === 1 && !items[0].name) items[0].name = description;
+  if (items.length > 1 && items.some((i) => !i.name)) errors.push('Bei mehreren Positionen braucht jede einen Namen.');
+  const total = purchase.itemsTotal(items);
+  if (items.length && total <= 0) errors.push('Die Summe der Positionen muss größer als 0 sein.');
+
+  const byId = new Map((await repos.categories.findAll()).map((c) => [c.id, c]));
+  const shopping = items.map((i) => byId.get(i.category_id)).find((c) => c && tree.isShopping(byId, c.id)) || null;
   return {
-    merchant: purchase.readMerchant(input, category, actor, errors),
-    items: purchase.readItems(input, errors),
+    merchant: purchase.readMerchant(input, shopping, actor, errors),
+    items,
+    total,
     upload: purchase.readReceipt(input.receiptUpload, errors),
   };
 }
@@ -74,10 +110,11 @@ async function storeReceipt(repos, upload) {
   return { file, mime: upload.type.mime, original_name: upload.original_name, size: upload.size };
 }
 
-function commonFields(input, errors) {
+/** Gemeinsame Felder; bei Ausgaben kommt der Betrag aus den Positionen (`amount: false`). */
+function commonFields(input, errors, { amount = true } = {}) {
   return {
     date: v.date(input.date, 'Datum', errors),
-    amount: v.positiveAmount(input.amount, 'Betrag', errors),
+    amount: amount ? v.positiveAmount(input.amount, 'Betrag', errors) : null,
     description: v.text(input.description, { label: 'Beschreibung', required: true, max: 120 }, errors),
     note: v.text(input.note, { label: 'Notiz', max: 500 }, errors),
   };
@@ -87,11 +124,13 @@ function commonFields(input, errors) {
 async function prepareBooking(repos, actor, input) {
   const errors = [];
   const type = v.oneOf(input.type, ['income', 'expense'], 'Buchungsart', errors);
-  const f = commonFields(input, errors);
+  const f = commonFields(input, errors, { amount: type !== 'expense' });
   const account = await loadAccount(repos, input.account_id, actor, errors);
-  const category = await checkCategory(repos, input.category_id, type, actor, errors);
+  // Einnahmen haben eine Kategorie, Ausgaben je Position (F-28a)
+  const category = type === 'income' ? await checkCategory(repos, input.category_id, type, actor, errors) : null;
   checkOpeningDate(account, f.date, errors);
-  const p = type === 'expense' ? readPurchase(input, category, actor, errors) : null;
+  const p = type === 'expense' ? await readExpense(repos, input, actor, errors, { description: f.description }) : null;
+  if (p) f.amount = p.total;
   if (errors.length) throw new ValidationError(errors);
 
   const row = {
@@ -209,7 +248,7 @@ async function updateTransaction(repos, userId, id, input) {
   const row = await getVisibleTransaction(repos, userId, id);
   const actor = { userId };
   const errors = [];
-  const f = commonFields(input, errors);
+  const f = commonFields(input, errors, { amount: row.type !== 'expense' });
 
   if (row.type === 'transfer') {
     const rows = await relatedRows(repos, row);
@@ -235,9 +274,13 @@ async function updateTransaction(repos, userId, id, input) {
   const account = await loadAccount(repos, input.account_id, actor, errors, 'Konto', {
     allowArchived: input.account_id === row.account_id,
   });
-  const category = await checkCategory(repos, input.category_id, row.type, actor, errors, { keepId: row.category_id });
+  const category = row.type === 'income'
+    ? await checkCategory(repos, input.category_id, row.type, actor, errors, { keepId: row.category_id })
+    : null;
   checkOpeningDate(account, f.date, errors);
-  const p = row.type === 'expense' ? readPurchase(input, category, actor, errors) : null;
+  const keepIds = [row.category_id, ...(row.items || []).map((i) => i.category_id)].filter(Boolean);
+  const p = row.type === 'expense' ? await readExpense(repos, input, actor, errors, { description: f.description, keepIds }) : null;
+  if (p) f.amount = p.total;
   if (errors.length) throw new ValidationError(errors);
 
   // Einzeln geänderte Termine einer regelmäßigen Buchung bleiben bei späteren Korrekturen der Vorlage unangetastet
@@ -289,5 +332,5 @@ async function deleteTransaction(repos, userId, id) {
 }
 
 module.exports = {
-  prepareBooking, prepareTransfer, createBooking, createTransfer, updateTransaction, deleteTransaction, parseEndpoint,
+  readExpense, prepareBooking, prepareTransfer, createBooking, createTransfer, updateTransaction, deleteTransaction, parseEndpoint,
 };

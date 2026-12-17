@@ -23,9 +23,17 @@
 
   <div class="grid">
     <label>Datum <input type="date" name="date" required value="<%= values.date || '' %>"></label>
+    <% if (type === 'expense') { %>
+      <div>
+        <span class="field-label">Betrag</span>
+        <output class="amount-output" data-amount-output aria-live="polite">–</output>
+        <small class="muted">Summe der Positionen unten</small>
+      </div>
+    <% } else { %>
     <label>Betrag in €
       <input name="amount" inputmode="decimal" required placeholder="0,00" value="<%= values.amount || '' %>" <%= editing ? '' : 'autofocus' %>>
     </label>
+    <% } %>
   </div>
 
   <% if (type === 'transfer') { %>
@@ -68,26 +76,30 @@
           <% accounts.forEach((a) => { %><option value="<%= a.id %>" <%= values.account_id === a.id ? 'selected' : '' %>><%= a.name %></option><% }) %>
         </select>
       </label>
+      <% if (type === 'income') { %>
       <label>Kategorie
-        <select name="category_id" data-category-select>
-          <option value="">Ohne Kategorie</option>
-          <% categories.forEach((c) => { %><option value="<%= c.id %>" <%= c.merchant_required ? 'data-shopping' : '' %> <%= values.category_id === c.id ? 'selected' : '' %>><%= c.name %><%= c.merchant_required ? ' 🛒' : '' %><%= c.shared_by ? ` (${c.shared_by})` : (c.owner_id ? ' (eigene)' : '') %></option><% }) %>
+        <select name="category_id" required>
+          <option value="">Bitte wählen</option>
+          <% categories.forEach((c) => { %><option value="<%= c.id %>" <%= values.category_id === c.id ? 'selected' : '' %>><%= c.label %><%= c.shared_by ? ` (${c.shared_by})` : '' %></option><% }) %>
         </select>
       </label>
-    </div>
-    <% if (type === 'expense') { %>
+      <% } else { %>
       <label data-merchant-field>
         Geschäft <span class="muted" data-merchant-hint>(bei 🛒-Kategorien Pflicht)</span>
         <input name="merchant" maxlength="80" list="merchant-list" autocomplete="off" placeholder="z. B. Edeka, Hagebaumarkt, C&amp;A" value="<%= values.merchant || '' %>">
         <datalist id="merchant-list"><% merchants.forEach((m) => { %><option value="<%= m %>"></option><% }) %></datalist>
       </label>
-    <% } %>
+      <% } %>
+    </div>
   <% } %>
 
   <label>Beschreibung <input name="description" required maxlength="120" value="<%= values.description || '' %>"></label>
   <label>Notiz <textarea name="note" rows="2" maxlength="500"><%= values.note || '' %></textarea></label>
 
-  <% if (type === 'expense') { %><%- include('../partials/purchase-fields', { values, editing }) %><% } %>
+  <% if (type === 'expense') { %>
+    <%- include('../partials/positions', { values, categories, articleMemory }) %>
+    <%- include('../partials/purchase-fields', { values, editing }) %>
+  <% } %>
 
   <% if (!editing) { %>
     <fieldset>

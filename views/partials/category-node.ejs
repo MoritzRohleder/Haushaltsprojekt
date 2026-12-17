@@ -1,0 +1,10 @@
+<%# Ein Knoten im Kategorienbaum (rekursiv). Erwartet: node, depth %>
+<% const cells = () => { %><span class="cat-name"><%= node.name %></span><svg viewBox="0 0 320 12" preserveAspectRatio="none" class="bar-svg" aria-hidden="true"><path class="bar" d="<%= node.path %>"/></svg><span class="amount"><%= euro(node.sum) %></span><% }; %>
+<% if (node.children.length) { %>
+  <details class="cat-node">
+    <summary class="cat-row depth-<%= Math.min(depth, 8) %>"><% cells() %></summary>
+    <% node.children.forEach((child) => { %><%- include('category-node', { node: child, depth: depth + 1 }) %><% }) %>
+  </details>
+<% } else { %>
+  <div class="cat-row depth-<%= Math.min(depth, 8) %>"><% cells() %></div>
+<% } %>
